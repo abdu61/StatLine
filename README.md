@@ -28,21 +28,21 @@ using the Windows performance counters and nothing else.
 
 ## Features
 
-- **Taskbar strip** — CPU, memory, GPU, disk and a two-line network readout, anchored
+- **Taskbar strip** - CPU, memory, GPU, disk and a two-line network readout, anchored
   beside the tray. It is a real child of `Shell_TrayWnd`, so the Start menu cannot cover
   it and clicking it never steals focus.
-- **Flyout** — click a segment for that module alone: per-core clocks, commit and cache,
+- **Flyout** - click a segment for that module alone: per-core clocks, commit and cache,
   VRAM, per-volume capacity, per-adapter rates.
-- **Companion window** — a normal resizable window with a page per module and a
+- **Companion window** - a normal resizable window with a page per module and a
   remembered position.
-- **Sensors without a driver** — ACPI thermal zone, drive temperature, battery health and
+- **Sensors without a driver** - ACPI thermal zone, drive temperature, battery health and
   cycle count, and GPU telemetry via NVML or ADL when the driver exposes it. Wi-Fi name
   and signal are **off by default**: reading the SSID makes Windows ask for location
   permission, so it is opt-in in Settings and explained there first. Anything unavailable
   is hidden, never faked.
-- **Per-app detail** — CPU and GPU share per process, grouped by executable. Sampling runs
+- **Per-app detail** - CPU and GPU share per process, grouped by executable. Sampling runs
   only while a surface that shows it is open.
-- **Yours to configure** — theme, seven accent colours, interval, binary or decimal units,
+- **Yours to configure** - theme, seven accent colours, interval, binary or decimal units,
   °C or °F, strip density, module order, Mica backdrop, start with Windows.
 
 <table>
@@ -74,11 +74,11 @@ Get-FileHash .\StatLine-0.1.0-x64.zip -Algorithm SHA256
 ```
 
 > **Two things to expect on first run.** The binaries are not code-signed yet, so Windows
-> SmartScreen shows "Windows protected your PC" — choose **More info → Run anyway**, or
+> SmartScreen shows "Windows protected your PC" - choose **More info → Run anyway**, or
 > build it yourself below. And the app asks for nothing: it runs as a standard user and
 > never requests elevation.
 
-To start with Windows, enable **Start with Windows** in Settings — it writes a per-user
+To start with Windows, enable **Start with Windows** in Settings - it writes a per-user
 `Run` value. Verify or remove it from a console:
 
 ```powershell
@@ -115,7 +115,7 @@ elevated helper.
 | **Reads** | Performance counters, PDH, DXGI, storage and battery IOCTLs, SMBIOS, and read-only registry (theme, CPU name, Windows build) |
 | **Writes** | `%APPDATA%\StatLine` (settings), `%LOCALAPPDATA%\StatLine\logs`, and an optional per-user `Run` value |
 | **Never** | Admin/UAC, network, telemetry, drivers or services, clipboard, input, screen or document access |
-| **Location** | Only if you turn on Wi-Fi details. Windows gates the network name behind a location permission prompt; with it off — the default — the app never asks and never reads the SSID |
+| **Location** | Only if you turn on Wi-Fi details. Windows gates the network name behind a location permission prompt; with it off (the default) the app never asks and never reads the SSID |
 
 The full read/write table is in [`docs/ACCESS.md`](docs/ACCESS.md); the policy is in
 [`PRIVACY.md`](PRIVACY.md).
@@ -130,11 +130,11 @@ The full read/write table is in [`docs/ACCESS.md`](docs/ACCESS.md); the policy i
 
 ## Contributing
 
-Issues and pull requests are welcome. Read [`AGENTS.md`](AGENTS.md) first — it describes
+Issues and pull requests are welcome. Read [`AGENTS.md`](AGENTS.md) first - it describes
 the resource budget, the `unsafe` rules and the verification gate. The short version:
 things must stay fast, and a claim about Windows behaviour needs the API named.
 
 ## Licence
 
-MIT — see [`LICENSE`](LICENSE). Third-party notices are in
+MIT - see [`LICENSE`](LICENSE). Third-party notices are in
 [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md).
