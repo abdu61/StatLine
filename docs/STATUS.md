@@ -5,6 +5,11 @@
 
 ## Where it stands
 
+The 0.2.0 portable build passed 210 automated tests and the online dependency
+checks. An in-place update from 0.1.0 preserved both settings files and the
+enabled startup command. The new process attached to the Windows 11 taskbar.
+See [M9](status/M9-release.md) for packaging and remaining checks.
+
 The strip is a parented child of `Shell_TrayWnd`, the flyout opens and closes cleanly,
 and the per-app breakdown is in: clicking the strip shows the busiest processes by CPU
 share, private working set or GPU use. The companion uses the same rankings. The process query

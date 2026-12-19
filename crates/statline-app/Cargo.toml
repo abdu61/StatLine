@@ -1,10 +1,11 @@
 [package]
 name = "statline-app"
 version.workspace = true
+authors.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
-description = "StatLine - Windows 11 taskbar system monitor"
+description.workspace = true
 
 [[bin]]
 name = "statline"

@@ -81,5 +81,12 @@ The revised strip keeps its text slots stable as values change and skips
 unchanged frames. In a release build, `time_strip_drawing` averaged 0.875 ms
 of CPU and 1.280 ms of wall time per redraw over 500 updates at 125% scaling.
 This measures layout and drawing into a bitmap. Sampling and presentation by
-Explorer and DWM are separate costs. Whole-app idle CPU remains unverified
-for this build.
+Explorer and DWM are separate costs.
+
+The installed 0.2.0 process averaged 0.39% of one core over three minutes
+at 125% scaling, with the strip visible and detail windows closed. The
+working set reached 41.4 MiB, including shared pages. Private bytes stayed
+under 20 MiB. CPU was similar to the November run. Working set exceeded both
+the 30 MB goal and the 35 MB visible-strip budget. These results were recorded
+while a second process ran the sampler benchmark. See the
+[performance log](../ops/perf-log.md) for the separate readings.

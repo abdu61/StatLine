@@ -64,6 +64,7 @@ jobs:
     # GitHub Release, which is what the README's `releases/latest/download/...`
     # link and the winget manifest point at.
     if: startsWith(github.ref, 'refs/tags/v')
+    needs: check
     runs-on: windows-latest
     permissions:
       contents: write
@@ -95,7 +96,7 @@ jobs:
         run: |
           # Everything under the current version heading in CHANGELOG.md.
           $version = $env:GITHUB_REF_NAME -replace '^v', ''
-          $lines = Get-Content CHANGELOG.md
+          $lines = Get-Content CHANGELOG.md -Encoding UTF8
           $start = ($lines | Select-String -Pattern "^## \[$version\]" | Select-Object -First 1).LineNumber
           if (-not $start) {
             "No CHANGELOG section for $version; falling back to the whole Unreleased block."
@@ -117,6 +118,10 @@ jobs:
           # See the note on the upload step: replacing a tag reuses the release,
           # so anything this workflow no longer builds has to be deleted by hand.
           tag="${GITHUB_REF_NAME}"
+          # A fresh tag has no release to clean up yet.
+          if ! gh release view "$tag" > /dev/null 2>&1; then
+            exit 0
+          fi
           gh release view "$tag" --json assets --jq '.assets[].name' | while read -r name; do
             case "$name" in
               *.zip|*.sha256) ;;

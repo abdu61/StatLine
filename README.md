@@ -60,18 +60,22 @@ then click another to switch the open panel. It runs as a single native executab
 ## Install
 
 <p>
-  <a href="https://github.com/abdu61/StatLine/releases/latest/download/StatLine-0.1.0-x64.zip">
-    <img src="https://img.shields.io/badge/Download-StatLine%200.1.0%20for%20Windows%2011-2ea043?style=for-the-badge&logo=windows11&logoColor=white" alt="Download StatLine for Windows 11">
+  <a href="https://github.com/abdu61/StatLine/releases/latest/download/StatLine-0.2.0-x64.zip">
+    <img src="https://img.shields.io/badge/Download-StatLine%200.2.0%20for%20Windows%2011-2ea043?style=for-the-badge&logo=windows11&logoColor=white" alt="Download StatLine for Windows 11">
   </a>
 </p>
 
 Unpack the zip anywhere and run `statline.exe`. No installer, no administrator rights, no
 runtime to install.
 
+To update a portable copy, exit StatLine from the tray, then extract the new
+files into the existing folder. Launch `statline.exe` there to keep your
+startup shortcut and saved settings.
+
 Each release publishes a `.sha256` next to the zip, so you can verify the download:
 
 ```powershell
-Get-FileHash .\StatLine-0.1.0-x64.zip -Algorithm SHA256
+Get-FileHash .\StatLine-0.2.0-x64.zip -Algorithm SHA256
 ```
 
 > **Two things to expect on first run.** The binaries are not code-signed yet, so Windows

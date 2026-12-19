@@ -357,18 +357,18 @@ mod tests {
             "the settings page must draw its rows"
         );
 
-        for index in 0..model.rows.len() {
+        for (index, row) in model.rows.iter().enumerate() {
             let mut settings = Settings::default();
             assert!(
                 cycle_setting(&mut settings, index),
                 "row {index} ({}) has no handler",
-                model.rows[index].label
+                row.label
             );
             assert_ne!(
                 build_model(&settings).rows[index].value,
-                model.rows[index].value,
+                row.value,
                 "row {index} ({}) did not update its own value",
-                model.rows[index].label
+                row.label
             );
         }
 

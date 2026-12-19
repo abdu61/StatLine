@@ -10,4 +10,3 @@ description = "Safe Win32 wrappers for StatLine"
 statline-core.workspace = true
 windows.workspace = true
 log.workspace = true
-thiserror.workspace = true

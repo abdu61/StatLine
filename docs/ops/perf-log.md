@@ -169,3 +169,19 @@ when a lookup starts and cannot interrupt a Windows call.
 Nearby samples of Windows `Working Set - Private` and the live Memory flyout
 were 738.8 and 745 MiB for Visual Studio Code, 422.8 and 424 MiB for Firefox.
 They were collected independently while the processes were running.
+
+## 2026-12-19 · 0.2.0 portable release
+
+The 300-sample benchmark ran at one-second intervals alongside the installed
+monitor. The desktop was in use, including compilation of test targets at the
+start of the run. Median wall time was 1.264 ms, mean 5.718 ms, p95 22.654 ms
+and maximum 101.105 ms. CPU averaged 1.823 ms per sample (0.182% of one core).
+Working set was 17.9 MB and private memory was 7.3 MB. This passed the CLI
+median and memory checks. Mean CPU and p95 missed their respective 1.5 ms
+and 3 ms targets.
+
+The installed process was measured separately for 180 seconds with the strip
+visible at 125% scaling and a one-second interval. It averaged 0.39% of one
+core. Six observations at 30-second intervals showed 41.3–41.4 MiB working
+set, 18.5–19.1 MiB private bytes, 340–342 handles and 7–8 threads. CPU and
+working set exceeded their targets. A longer soak remains outstanding.

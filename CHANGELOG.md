@@ -6,6 +6,8 @@ All notable changes to StatLine are recorded here. The format follows
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-19
+
 ### Changed
 
 - Rounded taskbar flyout, clickable dashboard cards, larger text, grouped settings

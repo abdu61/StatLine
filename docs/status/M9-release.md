@@ -1,6 +1,6 @@
 # M9 — packaging & release
 
-**Status:** in progress · portable zip, MSIX, access/privacy docs and icon; release soak and tag pending
+**Status:** 0.2.0 portable and unsigned MSIX builds verified locally. Store signing and extended testing remain open.
 
 ## Goal
 
@@ -24,11 +24,27 @@ Something a stranger can install, trust, and uninstall cleanly.
       zip + MSIX + SHA-256 and uploads them
 - [x] README with screenshots, install steps, privacy statement
 - [x] `CHANGELOG.md`, `LICENSE` (MIT), `THIRD_PARTY_NOTICES.md`, `licenses/`
-- [x] Final `--bench 300` recorded (median 1.27 ms, WS 13.3 MB, within budget)
+- [x] Release `--bench 300` and visible strip measurements in the [performance log](../ops/perf-log.md).
 - [ ] 1-hour soak recorded
-- [ ] Local annotated tag `v0.1.0` (never pushed)
+- [x] The public `v0.1.0` tag and release remain available for rollback.
 
-## Evidence
+## 0.2.0 verification on 2026-12-19
+
+- Rust 1.100.1 passed formatting, Clippy, 210 automated tests, the online
+  dependency audit and the optimized build. The executable uses the GUI subsystem.
+- Unpacked the portable ZIP in a clean directory and checked its SHA-256
+  and the executable against the local build. The ZIP was 423,611 bytes and
+  the executable was 817,152 bytes. The unsigned MSIX build was 442,518 bytes.
+- Updated a running portable 0.1.0 installation in place. The new executable
+  reported 0.2.0 and a matching startup command. Settings and window state
+  were byte-for-byte unchanged. A live capture confirmed the strip at 125%.
+  Launching a second copy left the first instance running and exited cleanly.
+- The tag workflow waits for checks to pass and publishes the portable ZIP
+  and checksum. The unsigned MSIX stays in the workflow artifacts.
+- A fresh one-hour soak, sign-in test, physical multi-monitor test, clean
+  Windows installation and signed MSIX install remain unverified for 0.2.0.
+
+## Historical build evidence
 
 ```
 dist/StatLine-0.1.0-x64.zip        255 685 bytes

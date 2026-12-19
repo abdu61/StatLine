@@ -30,6 +30,14 @@ Planned, pending justification when added: `arc-swap` (lock-free snapshot publis
 Rejected so far: `tokio` (no async work to do), `sysinfo` (queries cost far more than
 the targeted Win32 calls), `chrono`/`time` (a 20-line UTC formatter is enough for logs).
 
+## 0.2.0 release audit
+
+The online audit flagged the locked JSON parser and withdrawn Serde packages.
+The lockfile now uses `serde_json` 1.0.157 and the Serde 1.0.230 family.
+Their licences and roles are unchanged, with no new transitive crates.
+Removed unused dependency declarations in the rendering and Windows crates.
+The optimized GUI executable is 817,152 bytes on the release test machine.
+
 ## Adding a dependency
 
 1. `cargo tree -i <crate>` — check what it drags in.

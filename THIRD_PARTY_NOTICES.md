@@ -7,7 +7,7 @@ that `deny.toml` enforces in CI.
 
 | Crate | Licence | Copyright |
 |---|---|---|
-| `windows` / `windows-core` / `windows-*` | MIT OR Apache-2.0 | © Microsoft Corporation |
+| `windows` / `windows-core` / `windows-numerics` / other `windows-*` | MIT OR Apache-2.0 | © Microsoft Corporation |
 | `log` | MIT OR Apache-2.0 | © The Rust Project Developers |
 | `thiserror` / `thiserror-impl` | MIT OR Apache-2.0 | © David Tolnay |
 | `serde` / `serde_derive` / `serde_json` | MIT OR Apache-2.0 | © Erick Tryzelaar, David Tolnay and contributors |
