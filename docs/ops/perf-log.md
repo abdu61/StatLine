@@ -195,3 +195,9 @@ separate live Dashboard sample showed 3.67 GHz, 84% boost and 38% utilization.
 The release timing test reported 193.4% of nominal for the total and
 181.8–199.7% for the eight cores. The PDH call and instance processing took
 249 µs on average over 200 warm calls. The query is disabled on the idle strip.
+
+The 0.2.1 sampler ran 300 one-second samples alongside the live checks.
+Median wall time was 1.074 ms, mean 4.223 ms and p95 18.742 ms. Working
+set was 17.8 MB and private memory 7.0 MB. Mean CPU was 1.615 ms per tick.
+Median and working set passed the CLI checks. CPU and p95 remained over
+the 1.5 ms and 3 ms targets. This run excludes the detail-only clock query.

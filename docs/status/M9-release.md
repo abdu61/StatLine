@@ -1,6 +1,6 @@
 # M9 — packaging & release
 
-**Status:** 0.2.0 portable and unsigned MSIX builds verified locally. Store signing and extended testing remain open.
+**Status:** 0.2.1 portable and unsigned MSIX builds verified locally. Store signing and extended testing remain open.
 
 ## Goal
 
@@ -27,6 +27,19 @@ Something a stranger can install, trust, and uninstall cleanly.
 - [x] Release `--bench 300` and visible strip measurements in the [performance log](../ops/perf-log.md).
 - [ ] 1-hour soak recorded
 - [x] The public `v0.1.0` tag and release remain available for rollback.
+
+## 0.2.1 verification on 2026-12-19
+
+- Formatting, Clippy, 216 automated tests, online dependency checks and release
+  build passed with Rust 1.100.1. The hardware clock timing test also passed.
+- Local ZIP 426,909 bytes, GUI executable 823,296 bytes and unsigned MSIX
+  445,689 bytes. Verified ZIP checksum and extracted the package before use.
+- The installed copy kept the startup command and both settings files. At 125%
+  scaling the taskbar menu opened the overview, restored the same minimized
+  window and closed an existing flyout. A tray command and second launch
+  also raised the overview. Live captures showed boost in both CPU views.
+- The full one-hour soak, sign-in, multi-monitor and signed MSIX installation
+  checks remain outstanding.
 
 ## 0.2.0 verification on 2026-12-19
 

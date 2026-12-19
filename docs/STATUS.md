@@ -9,8 +9,8 @@ Dashboard commands now open or restore the same overview from both context
 menus, the tray icon and a second launch. The strip and tray share the
 top-level menu owner. Version 4 tray callbacks are decoded by event ID.
 
-The 0.2.0 portable build passed 210 automated tests and the online dependency
-checks. An in-place update from 0.1.0 preserved both settings files and the
+The 0.2.1 portable build passed 216 automated tests and the online dependency
+checks. An in-place update from 0.2.0 preserved both settings files and the
 enabled startup command. The new process attached to the Windows 11 taskbar.
 See [M9](status/M9-release.md) for packaging and remaining checks.
 

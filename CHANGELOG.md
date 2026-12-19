@@ -6,6 +6,17 @@ All notable changes to StatLine are recorded here. The format follows
 
 ## [Unreleased]
 
+## [0.2.1] - 2026-12-19
+
+### Fixed
+
+- Choosing Dashboard from the taskbar or tray now opens the window, restores
+  it if minimized and brings it forward. Launching StatLine again opens the
+  running Dashboard. Windows tray mouse and keyboard callbacks are recognized.
+- CPU details now show current speed, base clock and the percentage above base
+  during boost. The per-core grid and overview use Windows performance feedback
+  when available. CPU usage still shows how much time the processor was busy.
+
 ## [0.2.0] - 2026-12-19
 
 ### Changed

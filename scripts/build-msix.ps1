@@ -1,9 +1,9 @@
 # Builds an unsigned MSIX package (optionally signs it with a dev certificate).
 # Usage:
-#   powershell -ExecutionPolicy Bypass -File .\scripts\build-msix.ps1 -Version 0.2.0
+#   powershell -ExecutionPolicy Bypass -File .\scripts\build-msix.ps1 -Version 0.2.1
 #   powershell ... -CertificatePath .\dev.pfx -CertificatePassword secret
 param(
-    [string]$Version = "0.2.0",
+    [string]$Version = "0.2.1",
     [string]$CertificatePath = "",
     [string]$CertificatePassword = ""
 )

@@ -1,6 +1,6 @@
 # Privacy policy
 
-**StatLine 0.2.0 — effective 2026-12-19**
+**StatLine 0.2.1 — effective 2026-12-19**
 
 StatLine is a local system monitor. It does not collect, transmit, sell, or share any
 data. There is no account, no telemetry, no analytics, and no network code in the

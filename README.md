@@ -33,7 +33,10 @@ then click another to switch the open panel. It runs as a single native executab
 - **Flyout** - click a segment for that module alone: per-core clocks, commit and cache,
   VRAM, per-volume capacity, per-adapter rates.
 - **Companion window** - click rounded dashboard cards to open detail pages.
-  The window remembers its size and position.
+  Right-click the strip and choose **Dashboard** to open or restore it. You
+  can also click the tray icon or launch StatLine again.
+- **CPU speed** - see the current speed alongside the base clock and the
+  percentage above base during boost. Readings reflect the sampling interval.
 - **Sensors without a driver** - ACPI thermal zone, drive temperature, battery health and
   cycle count, and GPU telemetry via NVML or ADL when the driver exposes it. Wi-Fi name
   and signal are **off by default**: reading the SSID makes Windows ask for location
@@ -60,8 +63,8 @@ then click another to switch the open panel. It runs as a single native executab
 ## Install
 
 <p>
-  <a href="https://github.com/abdu61/StatLine/releases/latest/download/StatLine-0.2.0-x64.zip">
-    <img src="https://img.shields.io/badge/Download-StatLine%200.2.0%20for%20Windows%2011-2ea043?style=for-the-badge&logo=windows11&logoColor=white" alt="Download StatLine for Windows 11">
+  <a href="https://github.com/abdu61/StatLine/releases/latest/download/StatLine-0.2.1-x64.zip">
+    <img src="https://img.shields.io/badge/Download-StatLine%200.2.1%20for%20Windows%2011-2ea043?style=for-the-badge&logo=windows11&logoColor=white" alt="Download StatLine for Windows 11">
   </a>
 </p>
 
@@ -75,7 +78,7 @@ startup shortcut and saved settings.
 Each release publishes a `.sha256` next to the zip, so you can verify the download:
 
 ```powershell
-Get-FileHash .\StatLine-0.2.0-x64.zip -Algorithm SHA256
+Get-FileHash .\StatLine-0.2.1-x64.zip -Algorithm SHA256
 ```
 
 > **Two things to expect on first run.** The binaries are not code-signed yet, so Windows
