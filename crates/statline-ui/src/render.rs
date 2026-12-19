@@ -16,32 +16,34 @@ pub struct StripMetrics {
 }
 
 fn label_style(scale: f32) -> TextStyle {
-    TextStyle::new(7.5 * scale, true, Align::Left)
+    TextStyle::new(8.5 * scale, true, Align::Center)
 }
 
 fn value_style(scale: f32) -> TextStyle {
-    TextStyle::new(11.0 * scale, true, Align::Left)
+    TextStyle::new(12.0 * scale, true, Align::Center)
 }
 
 fn stacked_style(scale: f32) -> TextStyle {
-    TextStyle::new(8.5 * scale, true, Align::Left)
+    TextStyle::new(9.5 * scale, true, Align::Left)
 }
 
 fn segment_widths(text: &mut TextEngine, segments: &[Segment], scale: f32) -> Vec<f32> {
     let padding = space::XS * scale;
-    let min_width = 32.0 * scale;
+    let min_width = 36.0 * scale;
 
     segments
         .iter()
         .map(|segment| {
-            let mut widest = text.measure(segment.label, label_style(scale));
-            if !segment.width_sample.is_empty() {
-                widest = widest.max(text.measure(segment.width_sample, stacked_style(scale)));
-            }
-            widest = widest.max(text.measure(&segment.value, value_style(scale)));
-            if let Some(extra) = segment.extra.as_ref() {
-                widest = widest.max(text.measure(extra, stacked_style(scale)));
-            }
+            // Only static strings enter the width cache. Measuring a network
+            // reading in the larger percentage font used to move every segment.
+            let style = if segment.extra.is_some() {
+                stacked_style(scale)
+            } else {
+                value_style(scale)
+            };
+            let widest = text
+                .measure(segment.width_sample, style)
+                .max(text.measure(segment.label, label_style(scale)));
             (widest + padding * 2.0).max(min_width)
         })
         .collect()
@@ -108,7 +110,7 @@ pub fn render(
 
     surface.begin(palette.strip_background);
 
-    let meter_height = (1.5 * scale).max(1.0);
+    let meter_height = (2.0 * scale).max(1.0);
     let mut rects = Vec::with_capacity(segments.len());
     let mut x = 0.0;
 
@@ -117,11 +119,11 @@ pub fn render(
         if hovered == Some(index) {
             surface.fill_round_rect(
                 x,
-                height * 0.08,
+                0.0,
                 segment_width,
-                height * 0.84,
-                6.0 * scale,
-                palette.hover,
+                height,
+                8.0 * scale,
+                palette.accent_for(0.16),
             );
         }
 
@@ -131,27 +133,27 @@ pub fn render(
         if let Some(extra) = segment.extra.as_ref() {
             // Stacked segment: two values, no label, no meter.
             let style = stacked_style(scale);
-            let line_height = height * 0.34;
+            let line_height = height * 0.42;
             let _ = text.draw(
                 surface,
                 &segment.value,
-                (left, height * 0.14, content, line_height),
+                (left, height * 0.085, content, line_height),
                 style,
                 palette.text_primary,
             );
             let _ = text.draw(
                 surface,
                 extra,
-                (left, height * 0.52, content, line_height),
+                (left, height * 0.49, content, line_height),
                 style,
                 palette.text_primary,
             );
         } else {
-            let label_height = height * 0.30;
-            let value_height = height * 0.40;
-            let label_top = height * 0.08;
-            let value_top = height * 0.34;
-            let meter_top = height - meter_height - height * 0.08;
+            let label_height = height * 0.36;
+            let value_height = height * 0.48;
+            let label_top = height * 0.025;
+            let value_top = height * 0.33;
+            let meter_top = height - meter_height - height * 0.065;
 
             let _ = text.draw(
                 surface,
@@ -240,5 +242,34 @@ mod tests {
     #[test]
     fn empty_rects_hit_nothing() {
         assert_eq!(hit_test(&[], 5.0), None);
+    }
+
+    #[test]
+    fn percentages_and_rates_keep_the_same_physical_slots() {
+        use statline_core::{CpuSample, NetworkSample, Snapshot};
+        let mut text = TextEngine::new().expect("DirectWrite");
+        let segments = |load, rate| {
+            crate::strip::segments(&Snapshot {
+                cpu: Some(CpuSample {
+                    total_percent: load,
+                    ..Default::default()
+                }),
+                network: Some(NetworkSample {
+                    rx_bytes_per_sec: rate,
+                    ..Default::default()
+                }),
+                ..Snapshot::default()
+            })
+        };
+        for scale in [1.0, 1.25, 1.5, 2.0] {
+            let first = measure(&mut text, &segments(1.0, 0.0), scale);
+            let busy = segments(100.0, 99.9 * 1024.0 * 1024.0);
+            let second = measure(&mut text, &busy, scale);
+            assert_eq!(first.widths, second.widths);
+            assert!(
+                text.measure(&busy[0].value, stacked_style(scale))
+                    <= second.widths[0] - 8.0 * scale + 0.01
+            );
+        }
     }
 }

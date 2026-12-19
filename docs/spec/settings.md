@@ -74,7 +74,8 @@ Changes apply live: the strip palette, sampler cadence, byte units and anchor up
 the next tick, and an open flyout/companion repaints with the new palette and units.
 Binary is the default (KiB/MiB); decimal switches every surface to kB/MB.
 
-Mica applies to the framed companion and settings windows. The strip and flyout are
-layered windows and cannot host a DWM backdrop; the flyout instead becomes lightly
-translucent when Mica is on. Turning Mica on shows a warning that DWM blur can cost GPU
-power and battery.
+Mica is off by default. It applies to the framed companion and settings windows.
+Windows transparency preferences take priority. When the material is unavailable
+the framed clients stay opaque. The layered flyout uses a light tint with solid
+cards. A warning about GPU and battery use fits in a fixed footer so the controls
+stay in place when the setting changes.

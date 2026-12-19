@@ -121,16 +121,16 @@ fn synthetic() -> Snapshot {
             top: vec![
                 ProcessEntry {
                     pid: 4820,
-                    name: String::from("Code.exe"),
+                    name: String::from("Visual Studio Code"),
                     threads: 12,
-                    instances: 1,
+                    instances: 7,
                     cpu_percent: Some(4.2),
-                    gpu_percent: Some(7.6),
+                    gpu_percent: Some(4.9),
                     working_set_bytes: 640_000_000,
                 },
                 ProcessEntry {
                     pid: 7312,
-                    name: String::from("msedge.exe"),
+                    name: String::from("Microsoft Edge"),
                     threads: 12,
                     instances: 1,
                     cpu_percent: Some(1.8),
@@ -139,7 +139,7 @@ fn synthetic() -> Snapshot {
                 },
                 ProcessEntry {
                     pid: 1180,
-                    name: String::from("explorer.exe"),
+                    name: String::from("Windows Explorer"),
                     threads: 12,
                     instances: 1,
                     cpu_percent: Some(0.9),
@@ -148,7 +148,7 @@ fn synthetic() -> Snapshot {
                 },
                 ProcessEntry {
                     pid: 9924,
-                    name: String::from("statline.exe"),
+                    name: String::from("StatLine"),
                     threads: 12,
                     instances: 1,
                     cpu_percent: Some(0.4),
@@ -157,7 +157,7 @@ fn synthetic() -> Snapshot {
                 },
                 ProcessEntry {
                     pid: 644,
-                    name: String::from("dwm.exe"),
+                    name: String::from("Desktop Window Manager"),
                     threads: 12,
                     instances: 1,
                     cpu_percent: Some(0.3),
@@ -166,7 +166,7 @@ fn synthetic() -> Snapshot {
                 },
                 ProcessEntry {
                     pid: 2860,
-                    name: String::from("Teams.exe"),
+                    name: String::from("Microsoft Teams"),
                     threads: 12,
                     instances: 1,
                     cpu_percent: Some(0.2),
@@ -197,7 +197,7 @@ pub fn run(dir: &Path) -> Result<(), Box<dyn std::error::Error>> {
         };
 
         for (scale_name, scale) in [("100", 1.0_f32), ("125", 1.25), ("150", 1.5), ("200", 2.0)] {
-            let height = (48.0 * scale - 8.0 * scale).max(16.0);
+            let height = (48.0 * scale - 14.0 * scale).max(16.0);
             let measured = render::measure(&mut renderer.text, &segments, scale);
             let width = measured.width.ceil().max(1.0);
 
@@ -275,6 +275,7 @@ pub fn run(dir: &Path) -> Result<(), Box<dyn std::error::Error>> {
         let mut history = History::default();
         for index in 0..48 {
             let t = index as f32 / 48.0;
+            history.disk.push(4.0 + 22.0 * (t * 16.0).sin().powi(8));
             history.cpu.push(22.0 + 14.0 * (t * 12.0).sin());
             history.memory.push(57.0 + 6.0 * t);
             history.gpu.push(6.0 + 9.0 * (t * 22.0).cos());
@@ -383,6 +384,9 @@ pub fn run(dir: &Path) -> Result<(), Box<dyn std::error::Error>> {
 
         let mut history = History::default();
         for index in 0..48 {
+            history
+                .disk
+                .push(4.0 + 22.0 * (index as f32 / 3.0).sin().powi(8));
             history.cpu.push(24.0 + 10.0 * (index as f32 / 6.0).sin());
             history.memory.push(58.0 + 4.0 * (index as f32 / 9.0).sin());
             history.gpu.push(7.0 + 5.0 * (index as f32 / 4.0).cos());
@@ -602,7 +606,7 @@ pub fn run(dir: &Path) -> Result<(), Box<dyn std::error::Error>> {
             row.value = String::from("On");
         }
         mica.warning = Some(String::from(
-            "Mica blurs the desktop through DWM; it can cost GPU power and battery.",
+            "Mica can increase GPU use and shorten battery life.",
         ));
         let scale = 1.25_f32;
         let width = settings_ui::width(scale).ceil() as u32;
@@ -613,8 +617,114 @@ pub fn run(dir: &Path) -> Result<(), Box<dyn std::error::Error>> {
         surface.save_png_over(&path, Color::rgb(0x1F, 0x1F, 0x1F))?;
         written.push(path);
     }
+    // Light mode, warm-up and long labels exercise the same clipping and
+    // DPI layout paths as the live panels.
+    {
+        use statline_ui::{
+            dashboard::{self, Page},
+            flyout::{self, Focus, History},
+        };
+        let p = Palette::light(Color::rgb(0x4C, 0xC2, 0xFF));
+        let scale = 1.25;
+        let mut history = History::default();
+        for i in 0..60 {
+            history
+                .cpu
+                .push(16.0 + 30.0 * (i as f32 / 6.0).sin().powi(4));
+            history.memory.push(56.0 + i as f32 / 60.0);
+            history.gpu.push(8.0 + 8.0 * (i as f32 / 5.0).sin());
+            history
+                .disk
+                .push(4.0 + 25.0 * (i as f32 / 5.0).sin().powi(8));
+        }
+        let mut demo = snapshot.clone();
+        if let Some(cpu) = demo.cpu.as_mut() {
+            cpu.per_core_percent = cpu.per_core_percent.repeat(4);
+        }
+        if let Some(proc) = demo.processes.as_mut().and_then(|s| s.top.first_mut()) {
+            proc.name =
+                String::from("Windows Driver Foundation – User-mode Driver Framework Host Process");
+        }
+        for (name, page) in [
+            ("dashboard-light-125", Page::Dashboard),
+            ("dashboard-cpu-light-125", Page::Cpu),
+        ] {
+            let model = flyout::model_focused(&demo, &history, page.focus(), Default::default());
+            let mut canvas = renderer.surface(
+                dashboard::width(scale) as u32,
+                dashboard::height(&model, scale) as u32,
+            )?;
+            dashboard::render(&mut canvas, &mut renderer.text, &p, &model, scale, page);
+            let path = dir.join(format!("{name}.png"));
+            canvas.save_png(&path)?;
+            written.push(path);
+        }
+        for (name, focus) in [
+            ("cpu", Focus::Cpu),
+            ("network", Focus::Network),
+            ("disk", Focus::Disk),
+            ("loading", Focus::Memory),
+        ] {
+            if name == "loading" {
+                demo.processes = None;
+            }
+            let model = flyout::model_focused(&demo, &history, Some(focus), Default::default());
+            let mut canvas = renderer.surface(
+                flyout::width(scale).ceil() as u32,
+                flyout::height(&model, scale).ceil() as u32,
+            )?;
+            flyout::render(&mut canvas, &mut renderer.text, &p, &model, scale, false);
+            let path = dir.join(format!("flyout-light-125-{name}.png"));
+            canvas.save_png(&path)?;
+            written.push(path);
+        }
+    }
     for path in written {
         println!("{}", path.display());
     }
     Ok(())
+}
+
+/// Measure the same CPU-side strip drawing that the window host uses.
+/// Excludes sampling, Explorer placement and the layered-window presentation.
+#[test]
+#[ignore = "manual release timing, run with --nocapture"]
+fn time_strip_drawing() {
+    let mut renderer = Renderer::new().expect("Direct2D");
+    let mut snapshot = synthetic();
+    let palette = Palette::dark(Color::rgb(76, 194, 255));
+    let scale = 1.25;
+    let initial = render::measure(&mut renderer.text, &strip::segments(&snapshot), scale);
+    let mut surface = renderer
+        .surface(initial.width.ceil() as u32, 42)
+        .expect("strip");
+    let mut draw = |load: f32| {
+        snapshot.cpu.as_mut().expect("CPU").total_percent = load;
+        let segments = strip::segments(&snapshot);
+        let metrics = render::measure(&mut renderer.text, &segments, scale);
+        render::render(
+            &mut surface,
+            &mut renderer.text,
+            &palette,
+            &render::Frame {
+                segments: &segments,
+                widths: &metrics.widths,
+                hovered: None,
+                scale,
+                height: 42.0,
+            },
+        );
+    };
+    draw(0.0);
+    let start = std::time::Instant::now();
+    let before = statline_win::metrics::process_cpu_time().expect("process time");
+    for i in 0..500 {
+        draw((i % 101) as f32);
+    }
+    let elapsed = statline_win::metrics::process_cpu_time().expect("process time") - before;
+    println!(
+        "Strip at 125%: mean CPU {:?}, wall {:?}",
+        elapsed / 500,
+        start.elapsed() / 500
+    );
 }

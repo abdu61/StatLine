@@ -10,6 +10,7 @@ use windows::core::{PCWSTR, w};
 
 const PERSONALIZE: PCWSTR = w!("Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize");
 const APPS_USE_LIGHT_THEME: PCWSTR = w!("AppsUseLightTheme");
+const ENABLE_TRANSPARENCY: PCWSTR = w!("EnableTransparency");
 const DWM_KEY: PCWSTR = w!("Software\\Microsoft\\Windows\\DWM");
 const ACCENT_COLOR: PCWSTR = w!("AccentColor");
 
@@ -18,27 +19,33 @@ const ACCENT_COLOR: PCWSTR = w!("AccentColor");
 /// Reads `AppsUseLightTheme` (1 = light, 0 = dark). A missing value or a failed
 /// read is treated as dark, which is the palette the product is designed around.
 pub fn is_dark_mode() -> bool {
-    let mut light = 1u32;
+    personalization(APPS_USE_LIGHT_THEME).unwrap_or_default() == 0
+}
+
+/// Respect the Windows accessibility preference, including for layered panels.
+pub fn transparency_enabled() -> bool {
+    personalization(ENABLE_TRANSPARENCY) != Some(0)
+}
+
+fn personalization(key: PCWSTR) -> Option<u32> {
+    let mut value = 0u32;
     let mut size = size_of::<u32>() as u32;
 
-    // SAFETY: the key/value names are static wide strings; `light` and `size`
+    // SAFETY: both callers pass static wide strings; `value` and `size`
     // are valid out-parameters for a DWORD.
     let status = unsafe {
         RegGetValueW(
             HKEY_CURRENT_USER,
             PERSONALIZE,
-            APPS_USE_LIGHT_THEME,
+            key,
             RRF_RT_REG_DWORD,
             None,
-            Some((&mut light as *mut u32).cast()),
+            Some((&mut value as *mut u32).cast()),
             Some(&mut size),
         )
     };
 
-    if status.is_err() {
-        return true;
-    }
-    light == 0
+    status.is_ok().then_some(value)
 }
 
 /// Windows accent colour as RGB, when the DWM value is readable.

@@ -12,7 +12,8 @@
       screen→parent-client mapping for every move
 - [x] Dirty-free rendering: redraw every tick into a DIB, present via ULW
 - [x] Hides for fullscreen / presentation mode / hidden taskbar
-- [x] Per-segment hover and hit-testing
+- [x] Rounded hover, fixed measured slots, hit testing against the last painted frame
+- [x] Segment-relative flyout anchors and timer cadence matching the selected interval
 - [x] Right-click → tray context menu
 - [x] Click → flyout, verified open/toggle/Esc with synthetic input
 - [x] `WM_MOUSEACTIVATE` → `MA_NOACTIVATE`: clicks never steal focus

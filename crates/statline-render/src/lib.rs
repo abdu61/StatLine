@@ -35,6 +35,14 @@ impl Renderer {
         })
     }
 
+    /// Share the UI thread's Direct2D factory without initializing COM again.
+    pub fn fork(&self) -> windows::core::Result<Self> {
+        Ok(Self {
+            factory: self.factory.clone(),
+            text: TextEngine::new()?,
+        })
+    }
+
     /// Allocate a surface. Recreating is cheap; surfaces are cached by callers.
     pub fn surface(&self, width: u32, height: u32) -> windows::core::Result<Surface> {
         Surface::new(self.factory.clone(), width, height)

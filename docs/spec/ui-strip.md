@@ -15,19 +15,19 @@ The strip is the product. Everything else is optional depth.
 - Network is **first** on purpose. The strip is right-anchored to the tray, so the only
   variable-width segment changes the strip's left edge; CPU/MEM/GPU/DISK keep their
   screen positions instead of shifting sideways when the rate text changes.
-- Height: `taskbar_height − 8 dip`, vertically centred.
-- Horizontal padding: 6 dip per segment; 2 dip gap between segments.
-- Minimum segment width: 44 dip. Width grows with the measured text.
-- Corner radius 4 dip on hover only (no permanent chrome — it must look native).
+- Height follows the density setting, inset by 14 or 6 DIP in total and vertically centred.
+- Horizontal padding 4 DIP per segment with a 2 DIP gap.
+- Minimum segment width 36 DIP. Measure the widest sample with the actual font.
+- Hover uses an 8 DIP corner radius.
 
 ## Typography (Segoe UI Variable, DirectWrite)
 
 | Element | Size / weight | Colour |
 |---|---|---|
-| Label ("CPU") | 9 dip, semibold, +60 tracking (caps) | muted (60 % of text) |
+| Label ("CPU") | 8.5 DIP, semibold, centred | muted |
 | Value ("23%") | 12 dip, semibold, tabular figures | primary text |
 | Unit ("/s") | 9 dip, regular | muted |
-| Net row | 11 dip semibold for ↓/↑ values | primary |
+| Net row | 9.5 DIP semibold for ↓/↑ values | primary |
 
 Numeric values use tabular figures so digits do not jitter between frames.
 
@@ -52,7 +52,7 @@ Numeric values use tabular figures so digits do not jitter between frames.
 
 | State | Behaviour |
 |---|---|
-| Hover | segment background at 8 % text colour, 4 dip radius |
+| Hover | segment background at 16% accent colour, 8 DIP radius |
 | Pressed | 12 % |
 | Unavailable module | row omitted entirely (never a zero or a dash) |
 | Paused | strip keeps last values at 40 % opacity, tooltip says "Paused" |
@@ -61,8 +61,8 @@ Numeric values use tabular figures so digits do not jitter between frames.
 ## Interaction
 
 - Left click on a segment → the flyout opens focused on that module: only its card,
-  its detail rows (per-core bars, volumes, adapters), plus System and Battery. CPU and
-  Memory also show the matching process table.
+  its detail rows (per-core bars, volumes, adapters), plus System and Battery. CPU,
+  GPU and Memory show the matching process table. Click another segment to switch.
 - Left click on the strip background → flyout opens with every module.
 - Right click → context menu: Pause / Resume · Placement ▸ Left / Right · Modules ▸ ·
   Settings · Dashboard · About · Exit.

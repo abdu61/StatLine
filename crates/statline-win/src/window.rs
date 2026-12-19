@@ -21,6 +21,19 @@ pub struct MessageWindow {
     hwnd: HWND,
 }
 
+pub fn shift_pressed() -> bool {
+    // SAFETY: VK_SHIFT is a virtual key code and no memory is borrowed.
+    unsafe { windows::Win32::UI::Input::KeyboardAndMouse::GetKeyState(0x10) < 0 }
+}
+
+pub fn post_menu_command(hwnd: HWND, command: WPARAM) {
+    use windows::Win32::UI::WindowsAndMessaging::{PostMessageW, WM_COMMAND};
+    // SAFETY: this forwards only a menu ID to the app's message window, with no pointers.
+    unsafe {
+        let _ = PostMessageW(Some(hwnd), WM_COMMAND, command, LPARAM(0));
+    }
+}
+
 impl MessageWindow {
     /// Register the window class (idempotent) and create the window.
     pub fn create(class_name: &str, title: &str, wndproc: WNDPROC) -> Result<Self> {
@@ -130,157 +143,377 @@ pub fn taskbar_created_message() -> u32 {
     })
 }
 
-/// Options for a framed window.
-#[derive(Debug, Clone, Copy, Default)]
+/// Client dimensions and scale for one synchronous WM_PAINT callback.
+pub struct FramePaint {
+    pub dc: windows::Win32::Graphics::Gdi::HDC,
+    pub width: u32,
+    pub height: u32,
+    pub scale: f32,
+}
+
+/// Messages shared by the two framed windows.
+pub enum FrameEvent {
+    Paint(FramePaint),
+    Click { x: f32, y: f32 },
+    Key { key: u32, ctrl: bool },
+    AppearanceChanged,
+    Moved,
+    Closed,
+}
+
+/// Frame callbacks run on the creating thread. Keep Win32 pointer handling here.
+pub trait FrameHandler {
+    const MIN_SIZE: (i32, i32);
+    fn on_event(hwnd: HWND, event: FrameEvent);
+}
+
+#[derive(Debug, Clone, Copy)]
 pub struct FrameOptions {
+    /// Preferred client dimensions in physical pixels.
     pub width: i32,
     pub height: i32,
-    pub dark: bool,
-    pub mica: bool,
+    pub dpi: u32,
     /// Remembered outer rectangle (x, y, width, height) in physical pixels.
     pub bounds: Option<(i32, i32, i32, i32)>,
 }
 
-/// Create an ordinary framed window: caption, system menu, minimise and close.
-///
-/// The companion and settings windows are normal Windows apps, so they get a
-/// normal frame. The Windows 11 treatment is applied explicitly: immersive dark
-/// mode when `dark` is set, rounded corners, and an optional Mica backdrop.
-pub fn create_frame_window(
+use windows::Win32::Foundation::RECT;
+use windows::Win32::Graphics::Gdi::{
+    BeginPaint, EndPaint, GetMonitorInfoW, InvalidateRect, MONITOR_DEFAULTTONEAREST, MONITORINFO,
+    MonitorFromRect, PAINTSTRUCT,
+};
+use windows::Win32::UI::HiDpi::{AdjustWindowRectExForDpi, GetDpiForWindow};
+use windows::Win32::UI::WindowsAndMessaging::{
+    GetClientRect, IsIconic, IsZoomed, MINMAXINFO, SW_SHOWNORMAL, SWP_NOACTIVATE, SWP_NOZORDER,
+    SetWindowPos, ShowWindow, WM_DESTROY, WM_DPICHANGED, WM_DWMCOMPOSITIONCHANGED, WM_ERASEBKGND,
+    WM_EXITSIZEMOVE, WM_GETMINMAXINFO, WM_KEYDOWN, WM_LBUTTONUP, WM_PAINT, WM_SIZE,
+    WS_OVERLAPPEDWINDOW,
+};
+
+/// Physical work area of the monitor containing most of this rectangle.
+pub fn work_area(anchor: RECT) -> Option<RECT> {
+    let mut info = MONITORINFO {
+        cbSize: std::mem::size_of::<MONITORINFO>() as u32,
+        ..Default::default()
+    };
+    // SAFETY: anchor and the correctly sized output buffer are local to the call.
+    unsafe {
+        let monitor = MonitorFromRect(&anchor, MONITOR_DEFAULTTONEAREST);
+        GetMonitorInfoW(monitor, &mut info)
+            .as_bool()
+            .then_some(info.rcWork)
+    }
+}
+
+fn fit_bounds(mut rect: RECT, work: RECT) -> RECT {
+    let width = (rect.right - rect.left).min(work.right - work.left);
+    let height = (rect.bottom - rect.top).min(work.bottom - work.top);
+    rect.left = rect.left.clamp(work.left, work.right - width);
+    rect.top = rect.top.clamp(work.top, work.bottom - height);
+    rect.right = rect.left + width;
+    rect.bottom = rect.top + height;
+    rect
+}
+
+fn initial_rect(options: FrameOptions) -> RECT {
+    let mut rect = if let Some((x, y, width, height)) = options.bounds {
+        RECT {
+            left: x,
+            top: y,
+            right: x + width,
+            bottom: y + height,
+        }
+    } else {
+        let mut client = RECT {
+            right: options.width,
+            bottom: options.height,
+            ..Default::default()
+        };
+        // SAFETY: the in/out RECT describes our desired client size and the
+        // style, menu and DPI arguments correspond to the new frame.
+        unsafe {
+            let _ = AdjustWindowRectExForDpi(
+                &mut client,
+                WS_OVERLAPPEDWINDOW,
+                false,
+                WINDOW_EX_STYLE(0),
+                options.dpi,
+            );
+        }
+        client
+    };
+    let anchor = if options.bounds.is_some() {
+        rect
+    } else {
+        RECT::default()
+    };
+    if let Some(work) = work_area(anchor) {
+        if options.bounds.is_none() {
+            let x = (work.left + work.right - rect.left - rect.right) / 2;
+            let y = (work.top + work.bottom - rect.top - rect.bottom) / 2;
+            rect.left += x;
+            rect.right += x;
+            rect.top += y;
+            rect.bottom += y;
+        }
+        rect = fit_bounds(rect, work);
+    }
+    rect
+}
+
+/// Create a hidden framed window. Install its content before calling show_frame.
+pub fn create_frame_window<T: FrameHandler>(
     class_name: &str,
     title: &str,
-    wndproc: WNDPROC,
     options: FrameOptions,
 ) -> Result<HWND> {
-    let FrameOptions {
-        width,
-        height,
-        dark,
-        mica,
-        bounds,
-    } = options;
     let class_wide = to_wide(OsStr::new(class_name));
+    // SAFETY: the null module name selects our own executable.
     let instance = unsafe { GetModuleHandleW(None)? };
 
-    let hbr_background = unsafe {
-        windows::Win32::Graphics::Gdi::CreateSolidBrush(windows::Win32::Foundation::COLORREF(
-            0x0020_2020,
-        ))
-    };
-
+    // Our DIB covers the whole client. A class brush would flash while resizing
+    // and allocating a new one on every attempted registration would leak it.
     let class = WNDCLASSW {
-        lpfnWndProc: wndproc,
+        lpfnWndProc: Some(frame_proc::<T>),
         hInstance: instance.into(),
         lpszClassName: PCWSTR(class_wide.as_ptr()),
-        hbrBackground: hbr_background,
         hIcon: crate::tray::app_icon().unwrap_or_default(),
         ..Default::default()
     };
+    // SAFETY: class and its name outlive registration. Reopening reuses the class.
     unsafe {
         let _ = RegisterClassW(&class);
     }
 
     let title_wide = to_wide(OsStr::new(title));
-    let (x, y, width, height) = match bounds {
-        Some((x, y, width, height)) => (x, y, width, height),
-        None => (
-            windows::Win32::UI::WindowsAndMessaging::CW_USEDEFAULT,
-            windows::Win32::UI::WindowsAndMessaging::CW_USEDEFAULT,
-            width,
-            height,
-        ),
-    };
-    // SAFETY: strings outlive the call; a normal overlapped window with a
-    // caption and a system menu.
-    let hwnd = unsafe {
+    let rect = initial_rect(options);
+    // SAFETY: both strings are NUL-terminated and live for the call.
+    unsafe {
         CreateWindowExW(
             WINDOW_EX_STYLE(0),
             PCWSTR(class_wide.as_ptr()),
             PCWSTR(title_wide.as_ptr()),
-            windows::Win32::UI::WindowsAndMessaging::WS_OVERLAPPEDWINDOW,
-            x,
-            y,
-            width,
-            height,
+            WS_OVERLAPPEDWINDOW,
+            rect.left,
+            rect.top,
+            rect.right - rect.left,
+            rect.bottom - rect.top,
             None,
             None,
             Some(instance.into()),
             None,
         )
-    }?;
-
-    apply_frame_style(hwnd, dark, mica);
-
-    // SAFETY: our window; show it normally.
-    unsafe {
-        let _ = windows::Win32::UI::WindowsAndMessaging::ShowWindow(
-            hwnd,
-            windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL,
-        );
     }
-    Ok(hwnd)
 }
 
-/// Whether any part of `rect` intersects a monitor.
-///
-/// Used before restoring a remembered window position; a monitor that was
-/// disconnected since the last run must not strand the window off-screen.
-pub fn rect_is_visible(rect: (i32, i32, i32, i32)) -> bool {
-    use windows::Win32::Foundation::RECT;
-    use windows::Win32::Graphics::Gdi::{MONITOR_DEFAULTTONULL, MonitorFromRect};
+pub fn show_frame(hwnd: HWND) {
+    // SAFETY: this shows a fully initialized window owned by this thread.
+    unsafe {
+        let _ = ShowWindow(hwnd, SW_SHOWNORMAL);
+    }
+}
 
-    let (x, y, width, height) = rect;
-    let rect = RECT {
-        left: x,
-        top: y,
-        right: x.saturating_add(width),
-        bottom: y.saturating_add(height),
+pub fn invalidate(hwnd: HWND) {
+    // SAFETY: no rectangle means the entire client area. No background erase.
+    unsafe {
+        let _ = InvalidateRect(Some(hwnd), None, false);
+    }
+}
+
+/// Only persist the normal frame, never an iconic or maximized rectangle.
+pub fn normal_bounds(hwnd: HWND) -> Option<RECT> {
+    // SAFETY: read-only state queries on a live window.
+    if unsafe { IsIconic(hwnd).as_bool() || IsZoomed(hwnd).as_bool() } {
+        return None;
+    }
+    Some(crate::strip_window::window_rect(hwnd))
+}
+
+unsafe extern "system" fn frame_proc<T: FrameHandler>(
+    hwnd: HWND,
+    msg: u32,
+    wparam: WPARAM,
+    lparam: LPARAM,
+) -> LRESULT {
+    match msg {
+        WM_GETMINMAXINFO if lparam.0 != 0 => {
+            // SAFETY: this message supplies writable MINMAXINFO for this call.
+            let info = unsafe { &mut *(lparam.0 as *mut MINMAXINFO) };
+            // SAFETY: a query on the window being sized, no pointers involved.
+            let dpi = unsafe { GetDpiForWindow(hwnd) }.max(96) as i32;
+            info.ptMinTrackSize.x = T::MIN_SIZE.0 * dpi / 96;
+            info.ptMinTrackSize.y = T::MIN_SIZE.1 * dpi / 96;
+            if let Some(work) = work_area(crate::strip_window::window_rect(hwnd)) {
+                info.ptMinTrackSize.x = info.ptMinTrackSize.x.min(work.right - work.left);
+                info.ptMinTrackSize.y = info.ptMinTrackSize.y.min(work.bottom - work.top);
+            }
+        }
+        WM_DPICHANGED if lparam.0 != 0 => {
+            // SAFETY: Windows supplies a suggested RECT for the duration of this message.
+            let rect = unsafe { *(lparam.0 as *const RECT) };
+            let rect = work_area(rect).map_or(rect, |work| fit_bounds(rect, work));
+            // SAFETY: our window, no z-order or activation change.
+            unsafe {
+                let _ = SetWindowPos(
+                    hwnd,
+                    None,
+                    rect.left,
+                    rect.top,
+                    rect.right - rect.left,
+                    rect.bottom - rect.top,
+                    SWP_NOZORDER | SWP_NOACTIVATE,
+                );
+            }
+            invalidate(hwnd);
+        }
+        WM_SIZE => invalidate(hwnd),
+        WM_ERASEBKGND => return LRESULT(1),
+        WM_PAINT => {
+            let mut ps = PAINTSTRUCT::default();
+            let mut rect = RECT::default();
+            // SAFETY: ps is local to this handler and used for the matching EndPaint.
+            let dc = unsafe { BeginPaint(hwnd, &mut ps) };
+            // SAFETY: valid output rectangle, both queries refer to the painting HWND.
+            let scale = unsafe {
+                let _ = GetClientRect(hwnd, &mut rect);
+                GetDpiForWindow(hwnd).max(96) as f32 / 96.0
+            };
+            if rect.right > 0 && rect.bottom > 0 && !dc.is_invalid() {
+                T::on_event(
+                    hwnd,
+                    FrameEvent::Paint(FramePaint {
+                        dc,
+                        width: rect.right as u32,
+                        height: rect.bottom as u32,
+                        scale,
+                    }),
+                );
+            }
+            // SAFETY: same hwnd and paint structure used for BeginPaint above.
+            unsafe {
+                let _ = EndPaint(hwnd, &ps);
+            }
+        }
+        WM_LBUTTONUP => T::on_event(
+            hwnd,
+            FrameEvent::Click {
+                x: lparam.0 as i16 as f32,
+                y: (lparam.0 >> 16) as i16 as f32,
+            },
+        ),
+        WM_KEYDOWN if wparam.0 == 0x1B => crate::destroy_window(hwnd),
+        WM_KEYDOWN => {
+            // SAFETY: synchronous key state for VK_CONTROL, no pointers.
+            let ctrl =
+                unsafe { windows::Win32::UI::Input::KeyboardAndMouse::GetKeyState(0x11) < 0 };
+            T::on_event(
+                hwnd,
+                FrameEvent::Key {
+                    key: wparam.0 as u32,
+                    ctrl,
+                },
+            );
+        }
+        WM_EXITSIZEMOVE => T::on_event(hwnd, FrameEvent::Moved),
+        WM_DESTROY => T::on_event(hwnd, FrameEvent::Closed),
+        WM_DWMCOMPOSITIONCHANGED => {
+            T::on_event(hwnd, FrameEvent::AppearanceChanged);
+            return default_proc(hwnd, msg, wparam, lparam);
+        }
+        _ => return default_proc(hwnd, msg, wparam, lparam),
+    }
+    LRESULT(0)
+}
+
+/// Enable translucent client rendering only when both DWM operations succeed.
+/// Opaque client pixels otherwise cover the system material even when enabled.
+pub fn apply_frame_style(hwnd: HWND, dark: bool, mica: bool) -> bool {
+    use windows::Win32::Graphics::Dwm::{
+        DWMSBT_MAINWINDOW, DWMSBT_NONE, DWMWA_SYSTEMBACKDROP_TYPE, DWMWA_USE_IMMERSIVE_DARK_MODE,
+        DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND, DwmExtendFrameIntoClientArea,
+        DwmSetWindowAttribute,
     };
-    // SAFETY: `rect` is a live, fully initialized RECT.
-    let monitor = unsafe { MonitorFromRect(&rect, MONITOR_DEFAULTTONULL) };
-    !monitor.0.is_null()
+    use windows::Win32::UI::Controls::MARGINS;
+
+    let attribute = |key, value: i32| {
+        // SAFETY: the three DWM attributes below expect a BOOL or a 32-bit enum.
+        // DWM copies the value synchronously.
+        unsafe {
+            DwmSetWindowAttribute(
+                hwnd,
+                key,
+                (&value as *const i32).cast(),
+                std::mem::size_of::<i32>() as u32,
+            )
+        }
+    };
+    let _ = attribute(DWMWA_USE_IMMERSIVE_DARK_MODE, i32::from(dark));
+    let _ = attribute(DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND.0);
+
+    if mica
+        && crate::theme::transparency_enabled()
+        && attribute(DWMWA_SYSTEMBACKDROP_TYPE, DWMSBT_MAINWINDOW.0).is_ok()
+    {
+        let full = MARGINS {
+            cxLeftWidth: -1,
+            cxRightWidth: -1,
+            cyTopHeight: -1,
+            cyBottomHeight: -1,
+        };
+        // SAFETY: a valid MARGINS with negative widths extends across the full client.
+        if unsafe { DwmExtendFrameIntoClientArea(hwnd, &full) }.is_ok() {
+            return true;
+        }
+    }
+
+    // Reset both parts on a live toggle, including a partially successful enable.
+    let _ = attribute(DWMWA_SYSTEMBACKDROP_TYPE, DWMSBT_NONE.0);
+    // SAFETY: local zero margins restore the normal frame.
+    unsafe {
+        let _ = DwmExtendFrameIntoClientArea(hwnd, &MARGINS::default());
+    }
+    false
 }
 
-fn apply_frame_style(hwnd: HWND, dark: bool, mica: bool) {
-    use windows::Win32::Graphics::Dwm::{DWMWINDOWATTRIBUTE, DwmSetWindowAttribute};
+#[cfg(test)]
+mod tests {
+    use super::*;
 
-    // DWMWA_USE_IMMERSIVE_DARK_MODE = 20, DWMWA_WINDOW_CORNER_PREFERENCE = 33.
-    let dark = i32::from(dark);
-    let round: u32 = 2; // DWMWCP_ROUND
-    // SAFETY: attribute writes only; unsupported attributes fail harmlessly on
-    // older builds, which is why the results are ignored.
-    unsafe {
-        let _ = DwmSetWindowAttribute(
-            hwnd,
-            DWMWINDOWATTRIBUTE(20),
-            (&dark as *const i32).cast(),
-            std::mem::size_of::<i32>() as u32,
-        );
-        let _ = DwmSetWindowAttribute(
-            hwnd,
-            DWMWINDOWATTRIBUTE(33),
-            (&round as *const u32).cast(),
-            std::mem::size_of::<u32>() as u32,
+    #[test]
+    fn keeps_title_bar_inside_work_area_on_a_left_hand_monitor() {
+        let work = RECT {
+            left: -1600,
+            top: 28,
+            right: 0,
+            bottom: 900,
+        };
+        let rect = RECT {
+            left: -1900,
+            top: -50,
+            right: -900,
+            bottom: 570,
+        };
+        let fit = fit_bounds(rect, work);
+        assert_eq!(
+            (fit.left, fit.top, fit.right, fit.bottom),
+            (-1600, 28, -600, 648)
         );
     }
-    set_backdrop(hwnd, mica);
-}
 
-/// Turn the Windows 11 Mica system backdrop on or off for a framed window.
-///
-/// `DWMWA_SYSTEMBACKDROP_TYPE` is attribute 38; 2 is Mica, 1 is none. The call
-/// is a no-op on Windows 10 and on machines where the compositor disables it.
-pub fn set_backdrop(hwnd: HWND, mica: bool) {
-    use windows::Win32::Graphics::Dwm::{DWMWINDOWATTRIBUTE, DwmSetWindowAttribute};
-
-    let value: i32 = if mica { 2 } else { 1 };
-    // SAFETY: attribute write only; the value is a valid i32 for this attribute.
-    unsafe {
-        let _ = DwmSetWindowAttribute(
-            hwnd,
-            DWMWINDOWATTRIBUTE(38),
-            (&value as *const i32).cast(),
-            std::mem::size_of::<i32>() as u32,
-        );
+    #[test]
+    fn fits_saved_large_window_after_a_monitor_change() {
+        let work = RECT {
+            left: 0,
+            top: 0,
+            right: 1366,
+            bottom: 720,
+        };
+        let rect = RECT {
+            left: 1800,
+            top: 0,
+            right: 3600,
+            bottom: 900,
+        };
+        assert_eq!(fit_bounds(rect, work), work);
     }
 }

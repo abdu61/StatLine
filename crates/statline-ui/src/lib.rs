@@ -2,6 +2,7 @@
 
 pub mod dashboard;
 pub mod flyout;
+mod panel;
 pub mod render;
 pub mod settings;
 pub mod strip;

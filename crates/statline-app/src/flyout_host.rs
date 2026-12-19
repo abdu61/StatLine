@@ -1,26 +1,26 @@
-//! The flyout window: opens above the strip, closes on focus loss or Esc.
+//! The flyout window: opens against the clicked strip, closes on focus loss or Esc.
 
 use statline_core::model::Snapshot;
 use statline_core::units::{TemperatureUnit, UnitSystem};
 use statline_render::{Palette, Renderer, Surface};
 use statline_ui::flyout::{self, History, Model};
-use statline_win::{HWND, LPARAM, LRESULT, WPARAM, strip_window};
-use std::sync::atomic::{AtomicPtr, Ordering};
+use statline_win::{HWND, LPARAM, LRESULT, WPARAM, strip_window, window};
+use std::cell::Cell;
 use windows::Win32::Foundation::RECT;
-use windows::Win32::UI::WindowsAndMessaging::{GetSystemMetrics, SM_CXSCREEN};
 
-/// Pointer to the live flyout, for its window procedure.
-static FLYOUT: AtomicPtr<Flyout> = AtomicPtr::new(std::ptr::null_mut());
+// Window messages may arrive synchronously during a move or a present. Keep
+// these separate so WM_DESTROY can release the DIB without borrowing the host.
+thread_local! {
+    static FLYOUT: Cell<Option<HWND>> = const { Cell::new(None) };
+    static SURFACE: Cell<Option<Surface>> = const { Cell::new(None) };
+}
 
 const CLASS: &str = "StatLineFlyoutWindow";
 /// How many samples each sparkline keeps (one minute at the default cadence).
 const HISTORY_LEN: usize = 60;
 
 pub struct Flyout {
-    hwnd: Option<HWND>,
-    surface: Option<Surface>,
     history: History,
-    model: Model,
     /// Module the panel was opened from; drives the highlight and sort order.
     focus: Option<flyout::Focus>,
     units: UnitSystem,
@@ -31,15 +31,13 @@ pub struct Flyout {
     scale: f32,
     palette: Palette,
     last_sample: Option<std::time::SystemTime>,
+    dirty: bool,
 }
 
 impl Flyout {
     pub fn new(palette: Palette, scale: f32) -> Self {
         Self {
-            hwnd: None,
-            surface: None,
             history: History::default(),
-            model: Model::default(),
             focus: None,
             units: UnitSystem::Binary,
             temperature: TemperatureUnit::Celsius,
@@ -48,6 +46,7 @@ impl Flyout {
             scale,
             palette,
             last_sample: None,
+            dirty: true,
         }
     }
 
@@ -59,30 +58,35 @@ impl Flyout {
     /// Recolour the panel; the next tick repaints with the new palette.
     pub fn set_palette(&mut self, palette: Palette) {
         self.palette = palette;
+        self.dirty = true;
     }
 
     /// Follow a DPI change; the next refresh rebuilds the model at the new scale.
     pub fn set_scale(&mut self, scale: f32) {
         self.scale = scale;
+        self.dirty = true;
     }
 
     /// Change the byte units; the next refresh rebuilds the strings.
     pub fn set_units(&mut self, units: UnitSystem) {
         self.units = units;
+        self.dirty = true;
     }
 
     /// Change the temperature scale; the next refresh rebuilds the strings.
     pub fn set_temperature(&mut self, temperature: TemperatureUnit) {
         self.temperature = temperature;
+        self.dirty = true;
     }
 
     /// Match the Mica setting; the next paint makes the panel translucent.
     pub fn set_mica(&mut self, mica: bool) {
-        self.mica = mica;
+        self.mica = mica && statline_win::theme::transparency_enabled();
+        self.dirty = true;
     }
 
     pub fn is_open(&self) -> bool {
-        self.hwnd.is_some()
+        FLYOUT.get().is_some()
     }
 
     /// Record one sample into the sparkline history (deduplicated by timestamp).
@@ -91,6 +95,7 @@ impl Flyout {
             return;
         }
         self.last_sample = snapshot.taken_at;
+        self.dirty = true;
 
         if let Some(cpu) = snapshot.cpu.as_ref() {
             push_capped(&mut self.history.cpu, cpu.total_percent);
@@ -101,9 +106,21 @@ impl Flyout {
         if let Some(gpu) = snapshot.gpu.as_ref() {
             push_capped(&mut self.history.gpu, gpu.utilization_percent);
         }
+        if let Some(disk) = snapshot.disk.as_ref() {
+            push_capped(&mut self.history.disk, disk.busy_percent);
+        }
     }
 
-    /// Open the panel above `anchor` (the strip's rect), or refresh it.
+    pub fn focus(&self) -> Option<flyout::Focus> {
+        self.focus
+    }
+
+    pub fn set_anchor(&mut self, anchor: RECT) {
+        self.dirty |= self.anchor != anchor;
+        self.anchor = anchor;
+    }
+
+    /// Switch content on the existing window when clicking another segment.
     pub fn open(
         &mut self,
         renderer: &mut Renderer,
@@ -112,157 +129,136 @@ impl Flyout {
         focus: Option<flyout::Focus>,
     ) {
         self.focus = focus;
-        self.anchor = anchor;
+        self.set_anchor(anchor);
         self.record(snapshot);
-        self.model =
-            flyout::model_with_units(snapshot, &self.history, focus, self.units, self.temperature);
-
-        let (left, top, width, height) = self.placement();
-
-        if self.hwnd.is_none() {
-            // Create at the final position: showing at (0,0) and moving after
-            // the fact flashes in the corner and can be mistaken for "under".
-            let rect = RECT {
-                left,
-                top,
-                right: left + width,
-                bottom: top + height,
-            };
-            match strip_window::create_popup_window(CLASS, "StatLine", Some(flyout_proc), rect) {
-                Ok(hwnd) => {
-                    self.hwnd = Some(hwnd);
-                    FLYOUT.store(self as *mut Flyout, Ordering::Release);
-                    log::info!("flyout window created (focus {focus:?})");
-                }
-                Err(error) => {
-                    log::error!("could not create flyout: {error}");
-                    return;
-                }
-            }
-        } else if let Some(hwnd) = self.hwnd {
-            strip_window::move_window(
-                hwnd,
-                RECT {
-                    left,
-                    top,
-                    right: left + width,
-                    bottom: top + height,
-                },
-            );
-        }
-
-        if let Some(hwnd) = self.hwnd {
-            // The taskbar is topmost too; re-assert within the topmost band
-            // after creation or a move.
-            strip_window::keep_on_top(hwnd);
-        }
-        self.paint(renderer);
+        self.paint(renderer, snapshot);
     }
 
-    /// Anchored rectangle above the strip, clamped to the screen.
-    fn placement(&self) -> (i32, i32, i32, i32) {
-        let width = flyout::width(self.scale).ceil() as i32;
-        let height = flyout::height(&self.model, self.scale).ceil() as i32;
-        let margin = (8.0 * self.scale) as i32;
-
-        let preferred =
-            self.anchor.left + ((self.anchor.right - self.anchor.left) / 2) - (width / 2);
-        // SAFETY: no arguments; returns the primary display width.
-        let screen_width = unsafe { GetSystemMetrics(SM_CXSCREEN) };
-        let min_left = margin;
-        let max_left = (screen_width - width - margin).max(min_left);
-        let left = preferred.clamp(min_left, max_left);
-        let top = (self.anchor.top - height - margin).max(margin);
-
-        (left, top, width, height)
-    }
-
-    /// Redraw the panel at the current size.
-    pub fn paint(&mut self, renderer: &mut Renderer) {
-        let Some(hwnd) = self.hwnd else {
-            return;
-        };
-        let width = flyout::width(self.scale).ceil() as u32;
-        let height = flyout::height(&self.model, self.scale).ceil() as u32;
-
-        let needs_surface = self
-            .surface
-            .as_ref()
-            .map(|surface| surface.width() != width || surface.height() != height)
-            .unwrap_or(true);
-        if needs_surface {
-            match renderer.surface(width, height) {
-                Ok(surface) => self.surface = Some(surface),
-                Err(error) => {
-                    log::error!("could not allocate flyout surface: {error}");
-                    return;
-                }
-            }
-        }
-
-        if let Some(surface) = self.surface.as_mut() {
-            flyout::render(
-                surface,
-                &mut renderer.text,
-                &self.palette,
-                &self.model,
-                self.scale,
-                self.mica,
-            );
-        }
-        if let Some(surface) = self.surface.as_ref() {
-            surface.present_layered(hwnd, 0, 0);
-        }
-    }
-
-    /// Close and destroy the panel.
-    pub fn close(&mut self) {
-        if let Some(hwnd) = self.hwnd.take() {
-            FLYOUT.store(std::ptr::null_mut(), Ordering::Release);
-            strip_window::destroy(hwnd);
-        }
-        self.surface = None;
-        log::info!("flyout closed");
-    }
-
-    /// Model refresh used by the panel's own timer.
     pub fn refresh(&mut self, renderer: &mut Renderer, snapshot: &Snapshot) {
-        self.record(snapshot);
-        self.model = flyout::model_with_units(
+        if self.is_open() {
+            self.record(snapshot);
+            if self.dirty {
+                self.paint(renderer, snapshot);
+            }
+        }
+    }
+
+    fn paint(&mut self, renderer: &mut Renderer, snapshot: &Snapshot) {
+        let model = flyout::model_with_units(
             snapshot,
             &self.history,
             self.focus,
             self.units,
             self.temperature,
         );
+        let (rect, scale) = placement(
+            self.anchor,
+            window::work_area(self.anchor),
+            self.scale,
+            &model,
+        );
+        let width = (rect.right - rect.left) as u32;
+        let height = (rect.bottom - rect.top) as u32;
 
-        // The process table arrives a tick or two after opening, which makes
-        // the panel taller. Re-anchor so it grows upward instead of over the
-        // strip (or off the old window's bottom edge).
-        let Some(hwnd) = self.hwnd else {
-            return;
+        let mut surface = match SURFACE.take() {
+            Some(surface) if surface.width() == width && surface.height() == height => surface,
+            _ => match renderer.surface(width, height) {
+                Ok(surface) => surface,
+                Err(error) => {
+                    log::error!("could not allocate flyout surface: {error}");
+                    return;
+                }
+            },
         };
-        let (left, top, width, height) = self.placement();
-        let current = strip_window::window_rect(hwnd);
-        if current.left != left
-            || current.top != top
-            || current.right != left + width
-            || current.bottom != top + height
-        {
-            strip_window::move_window(
-                hwnd,
-                RECT {
-                    left,
-                    top,
-                    right: left + width,
-                    bottom: top + height,
-                },
-            );
-            strip_window::keep_on_top(hwnd);
-        }
+        flyout::render(
+            &mut surface,
+            &mut renderer.text,
+            &self.palette,
+            &model,
+            scale,
+            self.mica,
+        );
 
-        self.paint(renderer);
+        let hwnd = if let Some(hwnd) = FLYOUT.get() {
+            if strip_window::window_rect(hwnd) != rect {
+                strip_window::move_window(hwnd, rect);
+                strip_window::keep_on_top(hwnd);
+            }
+            hwnd
+        } else {
+            match strip_window::create_popup_window(CLASS, "StatLine", Some(flyout_proc), rect) {
+                Ok(hwnd) => {
+                    FLYOUT.set(Some(hwnd));
+                    log::info!("flyout window created (focus {:?})", self.focus);
+                    hwnd
+                }
+                Err(error) => {
+                    log::error!("could not create flyout: {error}");
+                    return;
+                }
+            }
+        };
+
+        if surface.present_layered(hwnd, 0, 0) {
+            if FLYOUT.get() == Some(hwnd) {
+                SURFACE.set(Some(surface));
+                self.dirty = false;
+            }
+        } else {
+            // Do not leave an invisible topmost window taking input.
+            close_popup(hwnd);
+        }
     }
+
+    pub fn close(&mut self) {
+        if let Some(hwnd) = FLYOUT.get() {
+            close_popup(hwnd);
+        }
+    }
+}
+
+fn close_popup(hwnd: HWND) {
+    if FLYOUT.get() == Some(hwnd) {
+        // DestroyWindow can synchronously send another WM_ACTIVATE.
+        FLYOUT.set(None);
+        SURFACE.set(None);
+        strip_window::destroy(hwnd);
+    }
+}
+
+/// Work-area coordinates may be negative. Fit tall panels on small or heavily
+/// scaled displays without changing the anchor or clipping the process table.
+fn placement(anchor: RECT, work: Option<RECT>, mut scale: f32, model: &Model) -> (RECT, f32) {
+    let margin = (8.0 * scale).round() as i32;
+    if let Some(work) = work {
+        let available_width = (work.right - work.left - 2 * margin).max(1);
+        let available_height = (work.bottom - work.top - 2 * margin).max(1);
+        scale = scale
+            .min(available_width as f32 / flyout::width(1.0))
+            .min(available_height as f32 / flyout::height(model, 1.0));
+    }
+    let width = flyout::width(scale).ceil() as i32;
+    let height = flyout::height(model, scale).ceil() as i32;
+    let mut left = (anchor.left + anchor.right - width) / 2;
+    let mut top = anchor.top - margin - height;
+    if let Some(work) = work {
+        let min_left = work.left + margin;
+        let min_top = work.top + margin;
+        left = left.clamp(min_left, (work.right - width - margin).max(min_left));
+        if anchor.top < work.top && anchor.bottom <= work.top + margin {
+            top = anchor.bottom + margin;
+        }
+        top = top.clamp(min_top, (work.bottom - height - margin).max(min_top));
+    }
+    (
+        RECT {
+            left,
+            top,
+            right: left + width,
+            bottom: top + height,
+        },
+        scale,
+    )
 }
 
 fn push_capped(series: &mut Vec<f32>, value: f32) {
@@ -272,60 +268,65 @@ fn push_capped(series: &mut Vec<f32>, value: f32) {
     series.push(value);
 }
 
-fn flyout_host() -> Option<&'static mut Flyout> {
-    let pointer = FLYOUT.load(Ordering::Acquire);
-    if pointer.is_null() {
-        None
-    } else {
-        // SAFETY: set when the window is created and cleared before destroy, on
-        // the same thread that dispatches these messages.
-        Some(unsafe { &mut *pointer })
+extern "system" fn flyout_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
+    use windows::Win32::UI::WindowsAndMessaging::{WM_ACTIVATE, WM_CLOSE, WM_DESTROY, WM_KEYDOWN};
+    match msg {
+        WM_ACTIVATE if wparam.0 & 0xFFFF == 0 => close_popup(hwnd),
+        WM_KEYDOWN if wparam.0 == 0x1B => close_popup(hwnd),
+        WM_CLOSE => close_popup(hwnd),
+        WM_DESTROY => {
+            if FLYOUT.get() == Some(hwnd) {
+                FLYOUT.set(None);
+                SURFACE.set(None);
+            }
+            log::info!("flyout closed");
+        }
+        _ => return window::default_proc(hwnd, msg, wparam, lparam),
     }
+    LRESULT(0)
 }
 
-unsafe extern "system" fn flyout_proc(
-    hwnd: HWND,
-    msg: u32,
-    wparam: WPARAM,
-    lparam: LPARAM,
-) -> LRESULT {
-    use windows::Win32::UI::WindowsAndMessaging::{
-        DefWindowProcW, WM_ACTIVATE, WM_KEYDOWN, WM_PAINT,
-    };
+#[cfg(test)]
+mod tests {
+    use super::*;
 
-    match msg {
-        WM_ACTIVATE => {
-            // Losing activation is the natural "clicked elsewhere" signal.
-            if (wparam.0 & 0xFFFF) == 0 {
-                if let Some(flyout) = flyout_host() {
-                    flyout.close();
-                }
-            }
-            LRESULT(0)
-        }
-        WM_KEYDOWN => {
-            if wparam.0 == 0x1B {
-                if let Some(flyout) = flyout_host() {
-                    flyout.close();
-                }
-            }
-            LRESULT(0)
-        }
+    #[test]
+    fn aligns_to_left_hand_monitor_and_stays_clear_of_its_taskbar() {
+        let work = RECT {
+            left: -1600,
+            top: 0,
+            right: 0,
+            bottom: 852,
+        };
+        let anchor = RECT {
+            left: -1594,
+            top: 855,
+            right: -1420,
+            bottom: 897,
+        };
+        let (rect, scale) = placement(anchor, Some(work), 1.25, &Model::default());
+        assert_eq!(scale, 1.25);
+        assert_eq!(rect.left, -1590);
+        assert_eq!(rect.bottom, 842);
+    }
 
-        WM_PAINT => {
-            // Content lives in a layered surface; just validate the region.
-            // SAFETY: standard begin/end paint pair.
-            unsafe {
-                let mut ps = windows::Win32::Graphics::Gdi::PAINTSTRUCT::default();
-                let _ = windows::Win32::Graphics::Gdi::BeginPaint(hwnd, &mut ps);
-                let _ = windows::Win32::Graphics::Gdi::EndPaint(hwnd, &ps);
-            }
-            LRESULT(0)
-        }
-
-        _ => {
-            // SAFETY: forwarding the exact arguments received by the procedure.
-            unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) }
-        }
+    #[test]
+    fn clamps_high_dpi_panel_inside_the_work_area() {
+        let work = RECT {
+            left: 0,
+            top: 30,
+            right: 520,
+            bottom: 370,
+        };
+        let anchor = RECT {
+            left: 344,
+            top: 374,
+            right: 516,
+            bottom: 416,
+        };
+        let (rect, scale) = placement(anchor, Some(work), 2.0, &Model::default());
+        assert!(scale < 2.0);
+        assert!(rect.left >= work.left && rect.right <= work.right);
+        assert!(rect.top >= work.top && rect.bottom <= work.bottom);
     }
 }

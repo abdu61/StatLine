@@ -6,7 +6,7 @@
 
 **A system monitor that lives in your Windows 11 taskbar.**
 
-CPU, memory, GPU, disk and network in a 240-pixel strip. Native Rust, no Electron.
+CPU, memory, GPU, disk and network in a compact taskbar strip. Built with Rust and Win32.
 
 [![Rust](https://img.shields.io/badge/rust-1.85%2B-orange?logo=rust)](https://www.rust-lang.org)
 [![Platform](https://img.shields.io/badge/platform-Windows%2011%20x64-0078D4)](https://www.microsoft.com/windows/windows-11)
@@ -22,9 +22,8 @@ CPU, memory, GPU, disk and network in a 240-pixel strip. Native Rust, no Electro
 
 ## Why
 
-Most taskbar monitors are either an Electron app idling at 150 MB, or a widget that
-needs a kernel driver to read a temperature. StatLine is neither: one 680 KB executable
-using the Windows performance counters and nothing else.
+StatLine puts live readings beside the system tray. Click a metric to see its details,
+then click another to switch the open panel. It runs as a single native executable.
 
 ## Features
 
@@ -33,15 +32,17 @@ using the Windows performance counters and nothing else.
   it and clicking it never steals focus.
 - **Flyout** - click a segment for that module alone: per-core clocks, commit and cache,
   VRAM, per-volume capacity, per-adapter rates.
-- **Companion window** - a normal resizable window with a page per module and a
-  remembered position.
+- **Companion window** - click rounded dashboard cards to open detail pages.
+  The window remembers its size and position.
 - **Sensors without a driver** - ACPI thermal zone, drive temperature, battery health and
   cycle count, and GPU telemetry via NVML or ADL when the driver exposes it. Wi-Fi name
   and signal are **off by default**: reading the SSID makes Windows ask for location
   permission, so it is opt-in in Settings and explained there first. Anything unavailable
   is hidden, never faked.
-- **Per-app detail** - CPU and GPU share per process, grouped by executable. Sampling runs
-  only while a surface that shows it is open.
+- **Per-app detail** - independent rankings for CPU, private memory and GPU.
+  StatLine groups identical executable names and looks up friendly names locally.
+  Task Manager can group apps and services differently. The process query runs
+  only while a flyout or companion window is open.
 - **Yours to configure** - theme, seven accent colours, interval, binary or decimal units,
   °C or °F, strip density, module order, Mica backdrop, start with Windows.
 
@@ -112,7 +113,7 @@ elevated helper.
 
 | | |
 |---|---|
-| **Reads** | Performance counters, PDH, DXGI, storage and battery IOCTLs, SMBIOS, and read-only registry (theme, CPU name, Windows build) |
+| **Reads** | Performance counters, local app descriptions, PDH, DXGI, storage and battery IOCTLs, SMBIOS, and read-only registry (theme, CPU name, Windows build) |
 | **Writes** | `%APPDATA%\StatLine` (settings), `%LOCALAPPDATA%\StatLine\logs`, and an optional per-user `Run` value |
 | **Never** | Admin/UAC, network, telemetry, drivers or services, clipboard, input, screen or document access |
 | **Location** | Only if you turn on Wi-Fi details. Windows gates the network name behind a location permission prompt; with it off (the default) the app never asks and never reads the SSID |

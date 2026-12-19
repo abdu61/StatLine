@@ -4,13 +4,13 @@ use crate::color::Color;
 use crate::surface::Surface;
 use std::collections::HashMap;
 use windows::Win32::Graphics::Direct2D::Common::D2D_RECT_F;
-use windows::Win32::Graphics::Direct2D::D2D1_DRAW_TEXT_OPTIONS_NONE;
+use windows::Win32::Graphics::Direct2D::D2D1_DRAW_TEXT_OPTIONS_CLIP;
 use windows::Win32::Graphics::DirectWrite::{
     DWRITE_FACTORY_TYPE_SHARED, DWRITE_FONT_STRETCH_NORMAL, DWRITE_FONT_STYLE_NORMAL,
     DWRITE_FONT_WEIGHT, DWRITE_FONT_WEIGHT_NORMAL, DWRITE_FONT_WEIGHT_SEMI_BOLD,
-    DWRITE_MEASURING_MODE_NATURAL, DWRITE_TEXT_ALIGNMENT, DWRITE_TEXT_METRICS,
-    DWRITE_WORD_WRAPPING_NO_WRAP, DWriteCreateFactory, IDWriteFactory, IDWriteTextFormat,
-    IDWriteTextLayout,
+    DWRITE_MEASURING_MODE_NATURAL, DWRITE_TEXT_ALIGNMENT, DWRITE_TEXT_METRICS, DWRITE_TRIMMING,
+    DWRITE_TRIMMING_GRANULARITY_CHARACTER, DWRITE_WORD_WRAPPING_NO_WRAP, DWriteCreateFactory,
+    IDWriteFactory, IDWriteTextFormat, IDWriteTextLayout,
 };
 use windows::core::{Result, w};
 
@@ -103,6 +103,15 @@ impl TextEngine {
         unsafe {
             let _ = format.SetTextAlignment(alignment);
             let _ = format.SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP);
+            // Keep long Windows descriptions inside the name column. The
+            // format owns the ellipsis, so this costs nothing on subsequent draws.
+            if let Ok(sign) = self.factory.CreateEllipsisTrimmingSign(&format) {
+                let trimming = DWRITE_TRIMMING {
+                    granularity: DWRITE_TRIMMING_GRANULARITY_CHARACTER,
+                    ..Default::default()
+                };
+                let _ = format.SetTrimming(&trimming, &sign);
+            }
         }
 
         self.formats.insert(key, format.clone());
@@ -159,7 +168,7 @@ impl TextEngine {
         style: TextStyle,
         color: Color,
     ) -> Result<()> {
-        if text.is_empty() {
+        if text.is_empty() || rect.2 <= 0.0 || rect.3 <= 0.0 {
             return Ok(());
         }
         let format = self.format(style)?;
@@ -180,7 +189,7 @@ impl TextEngine {
                 &format,
                 &rect,
                 brush,
-                D2D1_DRAW_TEXT_OPTIONS_NONE,
+                D2D1_DRAW_TEXT_OPTIONS_CLIP,
                 DWRITE_MEASURING_MODE_NATURAL,
             );
         }

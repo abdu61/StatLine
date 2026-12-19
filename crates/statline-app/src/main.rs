@@ -184,7 +184,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             window.hwnd(),
             TRAY_ICON_ID,
             "StatLine is running",
-            "Reads performance counters and sensors. No admin, no network, no telemetry. See About > Access.",
+            "Reads counters, sensors and app descriptions. No admin, network or telemetry. See About.",
         );
         info!("first run: access summary shown");
     }
@@ -194,7 +194,10 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     let safe_mode = args.iter().any(|a| a == "--safe-mode");
     let mut _strip = None;
     if !args.iter().any(|a| a == "--tray-only") {
-        match strip_host::Host::start(strip_host::palette(dark, settings.appearance.accent)) {
+        match strip_host::Host::start(
+            window.hwnd(),
+            strip_host::palette(dark, settings.appearance.accent),
+        ) {
             Ok(host) => {
                 info!("taskbar strip attached");
                 _strip = Some(host);
@@ -213,7 +216,16 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     Ok(())
 }
 
-unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
+extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
+    use windows::Win32::UI::WindowsAndMessaging::{
+        WM_DWMCOLORIZATIONCOLORCHANGED, WM_SETTINGCHANGE, WM_THEMECHANGED,
+    };
+    if matches!(
+        msg,
+        WM_SETTINGCHANGE | WM_THEMECHANGED | WM_DWMCOLORIZATIONCOLORCHANGED
+    ) {
+        settings_host::refresh_appearance();
+    }
     // Broadcast to top-level windows only; a parented strip is a child, so the
     // restart is handled here for both placement tiers.
     if msg == window::taskbar_created_message() {
@@ -275,7 +287,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
 fn show_access_summary() {
     window::message_box(
         "StatLine \u{2014} access & privacy",
-        "Reads performance counters and sensors only.\n\n\
+        "Reads performance counters, sensors and local app descriptions.\n\n\
          No administrator/UAC. No network. No telemetry. No driver.\n\n\
          Writes:\n\
            %APPDATA%\\StatLine (settings, window)\n\

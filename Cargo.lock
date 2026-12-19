@@ -141,6 +141,7 @@ dependencies = [
  "statline-core",
  "thiserror",
  "windows",
+ "windows-numerics",
 ]
 
 [[package]]

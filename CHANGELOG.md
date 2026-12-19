@@ -6,7 +6,19 @@ All notable changes to StatLine are recorded here. The format follows
 
 ## [Unreleased]
 
-Nothing yet.
+### Changed
+
+- Rounded taskbar flyout, clickable dashboard cards, larger text, grouped settings
+  and an optional Mica backdrop on supported Windows 11 systems.
+- Friendly local app names and independent CPU, private memory and GPU rankings
+  with the CPU averaging interval shown above the process list.
+
+### Fixed
+
+- High memory users could disappear after an early CPU/GPU cut. Shared pages,
+  parallel GPU engines and reused process IDs could inflate readings.
+- Changing Wi-Fi details and strip order now updates the matching setting.
+  Settings report write failures, and the strip follows the selected refresh interval.
 
 ## [0.1.0] - 2026-11-08
 

@@ -24,6 +24,39 @@ use windows::core::{PCWSTR, Result};
 /// Class name used by the strip window.
 pub const STRIP_CLASS: &str = "StatLineStripWindow";
 
+/// Request a single leave notification for the strip under the cursor.
+pub fn track_leave(hwnd: HWND) -> bool {
+    use windows::Win32::UI::Input::KeyboardAndMouse::{
+        TME_LEAVE, TRACKMOUSEEVENT, TrackMouseEvent,
+    };
+    let mut track = TRACKMOUSEEVENT {
+        cbSize: std::mem::size_of::<TRACKMOUSEEVENT>() as u32,
+        dwFlags: TME_LEAVE,
+        hwndTrack: hwnd,
+        dwHoverTime: 0,
+    };
+    // SAFETY: the fully initialized descriptor is borrowed only during this call.
+    unsafe { TrackMouseEvent(&mut track) }.is_ok()
+}
+
+/// Set or replace the strip's one refresh timer using the user's interval.
+pub fn set_refresh_timer(hwnd: HWND, id: usize, interval_ms: u32) {
+    // SAFETY: our window owns the timer. No timer procedure or pointer is stored.
+    let timer = unsafe {
+        windows::Win32::UI::WindowsAndMessaging::SetTimer(Some(hwnd), id, interval_ms, None)
+    };
+    if timer == 0 {
+        log::warn!("could not set strip refresh timer to {interval_ms} ms");
+    }
+}
+
+pub fn clear_refresh_timer(hwnd: HWND, id: usize) {
+    // SAFETY: the timer is associated with this window and id on the UI thread.
+    unsafe {
+        let _ = windows::Win32::UI::WindowsAndMessaging::KillTimer(Some(hwnd), id);
+    }
+}
+
 /// Create the strip window and put it above the taskbar without activating it.
 ///
 /// Always creates a top-level popup; call [`adopt`] afterwards to move it into

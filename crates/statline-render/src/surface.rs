@@ -28,6 +28,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
     ULW_ALPHA, UPDATELAYEREDWINDOWINFO, UpdateLayeredWindowIndirect,
 };
 use windows::core::{Error, Interface, Result};
+use windows_numerics::Vector2;
 
 /// A drawing surface sized in physical pixels.
 pub struct Surface {
@@ -228,6 +229,78 @@ impl Surface {
             self.brush.SetColor(&to_color_f(color));
             self.render.FillRoundedRectangle(&rounded, &self.brush_base);
         }
+    }
+
+    pub fn outline(
+        &mut self,
+        (x, y, w, h): (f32, f32, f32, f32),
+        radius: f32,
+        weight: f32,
+        color: Color,
+    ) {
+        let rounded = D2D1_ROUNDED_RECT {
+            rect: D2D_RECT_F {
+                left: x,
+                top: y,
+                right: x + w,
+                bottom: y + h,
+            },
+            radiusX: radius,
+            radiusY: radius,
+        };
+        // SAFETY: the rect and surface-owned brush are valid for this draw.
+        unsafe {
+            self.render
+                .DrawRoundedRectangle(&rounded, self.brush_for(color).1, weight, None);
+        }
+    }
+
+    /// One path for the line and its optional shaded area. Only the data
+    /// samples are stroked, never the sides of the area under the curve.
+    pub fn polyline(
+        &mut self,
+        points: impl IntoIterator<Item = (f32, f32)>,
+        weight: f32,
+        color: Color,
+        area: Option<(f32, Color)>,
+    ) -> Result<()> {
+        use windows::Win32::Graphics::Direct2D::Common::{
+            D2D1_FIGURE_BEGIN_FILLED, D2D1_FIGURE_END_CLOSED, D2D1_FIGURE_END_OPEN,
+            D2D1_PATH_SEGMENT_FORCE_UNSTROKED,
+        };
+        let mut points = points.into_iter();
+        let Some((start, y)) = points.next() else {
+            return Ok(());
+        };
+        let mut end = start;
+        // SAFETY: the factory and path outlive their sink. All points are
+        // passed by value, and the single figure is closed before drawing.
+        unsafe {
+            let path = self.factory.CreatePathGeometry()?;
+            let sink = path.Open()?;
+            sink.BeginFigure(Vector2::new(start, y), D2D1_FIGURE_BEGIN_FILLED);
+            for (x, y) in points {
+                sink.AddLine(Vector2::new(x, y));
+                end = x;
+            }
+            if let Some((baseline, _)) = area {
+                sink.SetSegmentFlags(D2D1_PATH_SEGMENT_FORCE_UNSTROKED);
+                sink.AddLine(Vector2::new(end, baseline));
+                sink.AddLine(Vector2::new(start, baseline));
+                sink.AddLine(Vector2::new(start, y));
+                sink.EndFigure(D2D1_FIGURE_END_CLOSED);
+            } else {
+                sink.EndFigure(D2D1_FIGURE_END_OPEN);
+            }
+            sink.Close()?;
+            if let Some((_, fill)) = area {
+                self.render
+                    .FillGeometry(&path, self.brush_for(fill).1, None);
+            }
+            self.render
+                .DrawGeometry(&path, self.brush_for(color).1, weight, None);
+        }
+        Ok(())
     }
 
     /// Brush pair for text: the concrete brush and its base interface.

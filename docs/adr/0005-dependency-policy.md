@@ -20,6 +20,7 @@
 | Crate | License | Size (approx) | Why |
 |---|---|---|---|
 | `windows` | MIT OR Apache-2.0 | build-time only, codegen per feature | First-party Win32/Direct2D/DirectWrite/WIC bindings. Generated per feature, so unused APIs cost nothing. |
+| `windows-numerics` | MIT OR Apache-2.0 | Already linked via `windows`, no additional packages | Names the native two-float points used by Direct2D paths. One point per history sample replaces drawing a rectangle per pixel. |
 | `log` | MIT OR Apache-2.0 | tiny | Backend-agnostic logging facade. |
 | `thiserror` | MIT OR Apache-2.0 | tiny | Ergonomic error enums in library crates. |
 | `serde` | MIT OR Apache-2.0 | small | Settings (de)serialization. |

@@ -1,12 +1,12 @@
 //! The flyout panel: a compact summary that opens above the strip.
 
+use crate::panel::Panel;
 use statline_core::model::{ProcessEntry, Snapshot};
 use statline_core::units::{
     TemperatureUnit, UnitSystem, format_bytes, format_duration, format_frequency, format_percent,
-    format_percent_precise, format_rate, format_rate_compact, format_rate_short,
-    format_temperature_in,
+    format_percent_precise, format_rate, format_rate_short, format_temperature_in,
 };
-use statline_render::{Align, Color, Palette, Surface, TextEngine, TextStyle, radius, space};
+use statline_render::{Align, Color, Palette, Surface, TextEngine, radius};
 
 /// Series kept for the sparklines, oldest first, 0..=100.
 #[derive(Debug, Default, Clone)]
@@ -14,6 +14,7 @@ pub struct History {
     pub cpu: Vec<f32>,
     pub memory: Vec<f32>,
     pub gpu: Vec<f32>,
+    pub disk: Vec<f32>,
 }
 
 /// The module a strip segment belongs to, used to focus the matching card.
@@ -82,6 +83,8 @@ impl Row {
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct ProcessRow {
     pub name: String,
+    pub threads: String,
+    pub gpu: String,
     pub cpu: String,
     pub memory: String,
 }
@@ -110,15 +113,17 @@ pub struct Model {
     pub detail_rows: Vec<DetailRow>,
     /// Per-core readouts; drawn as a labelled grid under the CPU card.
     pub cores: Vec<CoreReadout>,
-    /// Busiest processes, already sorted; empty hides the section.
+    /// Busiest processes in the selected metric, already sorted.
     pub processes: Vec<ProcessRow>,
+    pub process_heading: String,
+    pub process_status: &'static str,
     /// Module the panel was opened from, highlighted and used to sort processes.
     pub focus: Option<Focus>,
 }
 
 /// Process rows the flyout shows (the companion shows more).
 pub const PROCESS_ROWS: usize = 5;
-const PROCESS_ROW_HEIGHT: f32 = 17.0;
+pub(crate) const WAITING: &str = "Waiting for process data…";
 
 fn series(values: &[f32], latest: f32) -> Vec<f32> {
     let mut series = values.to_vec();
@@ -135,8 +140,7 @@ pub fn model(snapshot: &Snapshot, history: &History) -> Model {
 
 /// Build the panel with one module focused and explicit byte units.
 ///
-/// Focusing memory sorts the process table by working set; every other module
-/// keeps the sampler's CPU order.
+/// Each page ranks the same candidate set by its own metric.
 pub fn model_focused(
     snapshot: &Snapshot,
     history: &History,
@@ -174,17 +178,17 @@ pub fn model_with_units(
             let detail = match (focus, cpu.name.as_ref()) {
                 (Some(Focus::Cpu), Some(name)) => {
                     format!(
-                        "{name} \u{00b7} {} cores",
+                        "{} logical processors \u{00b7} {name}",
                         cpu.per_core_percent.len().max(1)
                     )
                 }
                 _ => match cpu.mhz {
                     Some(mhz) => format!(
-                        "{} cores \u{00b7} {}",
+                        "{} logical processors \u{00b7} {}",
                         cpu.per_core_percent.len().max(1),
                         format_frequency(mhz)
                     ),
-                    None => format!("{} cores", cpu.per_core_percent.len().max(1)),
+                    None => format!("{} logical processors", cpu.per_core_percent.len().max(1)),
                 },
             };
             rows.push(Row {
@@ -298,16 +302,23 @@ pub fn model_with_units(
             } else {
                 String::from("VRAM unavailable")
             };
-            if let Some(name) = gpu.name.as_ref() {
-                detail = format!("{name} \u{00b7} {detail}");
-            }
             if let Some(celsius) = gpu.temperature_c {
                 detail.push_str(&format!(" \u{00b7} {}", temp(celsius)));
             }
             if let Some(fan) = gpu.fan_percent {
-                detail.push_str(&format!(" \u{00b7} fan {fan:.0}%"));
+                if !overview {
+                    detail_rows.push(DetailRow {
+                        label: String::from("Fan"),
+                        value: format!("{fan:.0}%"),
+                    });
+                }
             } else if let Some(rpm) = gpu.fan_rpm {
-                detail.push_str(&format!(" \u{00b7} fan {rpm} RPM"));
+                if !overview {
+                    detail_rows.push(DetailRow {
+                        label: String::from("Fan"),
+                        value: format!("{rpm} RPM"),
+                    });
+                }
             }
             if let Some(power) = gpu.power_w {
                 detail.push_str(&format!(" \u{00b7} {power:.0} W"));
@@ -366,7 +377,7 @@ pub fn model_with_units(
                 label: "Disk",
                 value: format_percent(disk.busy_percent),
                 detail,
-                series: Vec::new(),
+                series: series(&history.disk, disk.busy_percent),
                 current: disk.busy_percent,
                 warn: 90.0,
                 critical: 98.0,
@@ -397,7 +408,7 @@ pub fn model_with_units(
                     if drive.size_bytes > 0 {
                         value.push_str(&format!(
                             "  \u{00b7}  {}",
-                            format_bytes(drive.size_bytes, UnitSystem::Binary)
+                            format_bytes(drive.size_bytes, units)
                         ));
                     }
                     detail_rows.push(DetailRow {
@@ -434,10 +445,11 @@ pub fn model_with_units(
                 label: "Network",
                 value: format!(
                     "\u{2193} {}  \u{2191} {}",
-                    format_rate_compact(network.rx_bytes_per_sec, units),
-                    format_rate_compact(network.tx_bytes_per_sec, units)
+                    format_rate_short(network.rx_bytes_per_sec, units),
+                    format_rate_short(network.tx_bytes_per_sec, units)
                 ),
                 detail: match network.adapters.first() {
+                    Some(_) if !overview => String::from("Download  /  Upload"),
                     Some(adapter) => {
                         let link = format_link_speed(adapter.link_speed_bps);
                         if link.is_empty() {
@@ -446,7 +458,7 @@ pub fn model_with_units(
                             format!("{} \u{00b7} {link}", adapter.name)
                         }
                     }
-                    None => String::from("no active adapter"),
+                    None => String::from("No active network adapters"),
                 },
                 ..Row::default()
             });
@@ -513,8 +525,12 @@ pub fn model_with_units(
         }
     });
 
-    let system_row = snapshot.thermal.as_ref().map(|thermal| {
+    let system_row = (snapshot.thermal.is_some() || snapshot.system.is_some()).then(|| {
         let detail = match snapshot.system.as_ref() {
+            Some(system) if snapshot.thermal.is_none() => format!(
+                "Uptime · {} threads · {} handles",
+                system.threads, system.handles
+            ),
             Some(system) => format!(
                 "Up {} \u{00b7} {} threads \u{00b7} {} handles",
                 format_duration(system.uptime_secs),
@@ -525,7 +541,17 @@ pub fn model_with_units(
         };
         Row {
             label: "System",
-            value: temp(thermal.system_c),
+            value: snapshot
+                .thermal
+                .as_ref()
+                .map(|t| temp(t.system_c))
+                .or_else(|| {
+                    snapshot
+                        .system
+                        .as_ref()
+                        .map(|s| format_duration(s.uptime_secs))
+                })
+                .unwrap_or_default(),
             detail,
             series: Vec::new(),
             ..Row::default()
@@ -596,11 +622,7 @@ pub fn model_with_units(
                 };
                 // Firmware often repeats the device locator per module, so the
                 // bank/channel is what actually distinguishes two SODIMMs.
-                let mut value = format!(
-                    "{} {}",
-                    format_bytes(module.size_bytes, UnitSystem::Binary),
-                    kind
-                );
+                let mut value = format!("{} {}", format_bytes(module.size_bytes, units), kind);
                 // Cloud VMs and some firmware omit the speed field entirely;
                 // printing "0 MT/s" would look like a fault rather than a gap.
                 if module.speed_mts > 0 {
@@ -621,6 +643,21 @@ pub fn model_with_units(
     // CPU and Memory ask "which app is responsible"; GPU asks the same question
     // of its own counter. Disk, Network, Battery and System have no per-app
     // data, so their focused view has no process table.
+    let process_status = match (&snapshot.processes, focus) {
+        (_, Some(Focus::Gpu)) if snapshot.gpu.is_none() => unavailable(focus),
+        (None, _) => WAITING,
+        (Some(_), Some(Focus::Gpu)) => "No GPU activity reported",
+        _ => "No process data available",
+    };
+    let process_heading = match (focus, snapshot.processes.as_ref()) {
+        (None | Some(Focus::Cpu), Some(sample)) if !sample.top.is_empty() => {
+            match sample.cpu_interval {
+                Some(interval) => format!("Top processes · {:.0} s avg", interval.as_secs_f32()),
+                None => String::from("Measuring CPU…"),
+            }
+        }
+        _ => String::from("Top processes"),
+    };
     let processes = match focus {
         Some(Focus::Disk) | Some(Focus::Network) | Some(Focus::Battery) | Some(Focus::System) => {
             Vec::new()
@@ -646,10 +683,16 @@ pub fn model_with_units(
                                 .total_cmp(&a.gpu_percent.unwrap_or(0.0))
                         });
                     }
-                    _ => {}
+                    _ => entries.sort_by(|a, b| {
+                        b.cpu_percent
+                            .unwrap_or(-1.0)
+                            .total_cmp(&a.cpu_percent.unwrap_or(-1.0))
+                            .then_with(|| b.working_set_bytes.cmp(&a.working_set_bytes))
+                    }),
                 }
                 entries
                     .into_iter()
+                    .take(12)
                     .map(|entry| ProcessRow {
                         // Grouped rows say how many processes they cover, so a
                         // summed 12 % is not mistaken for one runaway process.
@@ -658,19 +701,15 @@ pub fn model_with_units(
                         } else {
                             entry.name.clone()
                         },
-                        // On the GPU page the first column is GPU share, the
-                        // number the user came for; CPU lives on its own page.
-                        cpu: if focus == Some(Focus::Gpu) {
-                            entry
-                                .gpu_percent
-                                .map(format_percent)
-                                .unwrap_or_else(|| String::from("\u{2014}"))
-                        } else {
-                            entry
-                                .cpu_percent
-                                .map(format_percent_precise)
-                                .unwrap_or_else(|| String::from("\u{2014}"))
-                        },
+                        threads: entry.threads.to_string(),
+                        cpu: entry
+                            .cpu_percent
+                            .map(format_percent_precise)
+                            .unwrap_or_else(|| String::from("—")),
+                        gpu: entry
+                            .gpu_percent
+                            .map(format_percent_precise)
+                            .unwrap_or_else(|| String::from("—")),
                         memory: format_bytes(entry.working_set_bytes, units),
                     })
                     .collect()
@@ -684,6 +723,8 @@ pub fn model_with_units(
         detail_rows,
         cores,
         processes,
+        process_status,
+        process_heading,
         focus,
     }
 }
@@ -700,196 +741,194 @@ fn format_link_speed(bits_per_second: u64) -> String {
     }
 }
 
-fn label_style(scale: f32) -> TextStyle {
-    TextStyle::new(9.0 * scale, true, Align::Left)
-}
+/// The flyout stays within one screen, even on machines with hundreds of CPUs.
+const WIDTH: f32 = 360.0;
+const PAD: f32 = 12.0;
+const TOP: f32 = 46.0;
+const SUMMARY_ROW: f32 = 42.0;
+const DETAIL: f32 = 22.0;
+const MAX_HEIGHT: f32 = 520.0;
+const STATUS: f32 = 36.0;
 
-fn value_style(scale: f32) -> TextStyle {
-    TextStyle::new(13.0 * scale, true, Align::Right)
-}
-
-fn detail_style(scale: f32) -> TextStyle {
-    TextStyle::new(9.0 * scale, false, Align::Left)
-}
-
-fn header_style(scale: f32) -> TextStyle {
-    TextStyle::new(9.0 * scale, false, Align::Left)
-}
-
-fn process_style(scale: f32, semibold: bool) -> TextStyle {
-    TextStyle::new(9.5 * scale, semibold, Align::Left)
-}
-
-fn process_value_style(scale: f32) -> TextStyle {
-    TextStyle::new(9.5 * scale, false, Align::Right)
-}
-
-/// Panel width in physical pixels for a given scale.
-pub fn width(scale: f32) -> f32 {
-    300.0 * scale
-}
-
-/// Height of the process section for the rows this surface shows.
-fn process_section(model: &Model, scale: f32, limit: usize) -> f32 {
-    let count = model.processes.len().min(limit);
-    if count == 0 {
-        return 0.0;
-    }
-    (space::M + 1.0 + space::XS + 12.0 + space::XXS + count as f32 * PROCESS_ROW_HEIGHT) * scale
-}
-
-const DETAIL_ROW_HEIGHT: f32 = 17.0;
-const CORE_CELL_HEIGHT: f32 = 28.0;
-
-/// Number of core rows for a column count.
-pub(crate) fn core_grid_rows(count: usize, columns: usize) -> usize {
-    let columns = columns.max(1);
-    count.div_ceil(columns)
-}
-
-/// Height needed for the core grid in physical pixels.
-pub(crate) fn core_grid_height(count: usize, columns: usize) -> f32 {
-    if count == 0 {
-        0.0
-    } else {
-        core_grid_rows(count, columns) as f32 * CORE_CELL_HEIGHT + 4.0
-    }
-}
-
-/// Height needed for a model.
-pub fn height(model: &Model, scale: f32) -> f32 {
-    let padding = space::L * scale;
-    let header = 18.0 * scale;
-    let row = 52.0 * scale;
-    let cores = core_grid_height(model.cores.len(), 2) * scale;
-    padding * 2.0
-        + header
-        + row * model.rows.len() as f32
-        + space::S * scale
-        + cores
-        + model.detail_rows.len() as f32 * DETAIL_ROW_HEIGHT * scale
-        + process_section(model, scale, PROCESS_ROWS)
-}
-
-/// Draw an area sparkline of `values` (0..=100) into `rect`.
-///
-/// One column per physical pixel with linear interpolation between samples, so
-/// the curve reads smoothly even with only a minute of history.
-pub(crate) fn sparkline(
-    surface: &mut Surface,
-    values: &[f32],
-    (x, y, width, height): (f32, f32, f32, f32),
-    color: Color,
-    track: Color,
-) {
-    if width < 2.0 || height < 2.0 || values.is_empty() {
-        return;
+impl Model {
+    pub(crate) fn has_process_table(&self) -> bool {
+        matches!(
+            self.focus,
+            None | Some(Focus::Cpu | Focus::Memory | Focus::Gpu)
+        )
     }
 
-    // Baseline and a very faint top rule give the chart an extent even when the
-    // data is flat.
-    surface.fill_rect(x, y + height - 1.0, width, 1.0, track.scaled_alpha(0.45));
+    pub(crate) fn primary(&self) -> Option<&Row> {
+        let focus = self.focus?;
+        self.rows.iter().find(|row| row.label == focus.label())
+    }
 
-    let columns = width.floor().max(1.0) as usize;
-    let last = values.len().saturating_sub(1);
+    pub(crate) fn secondary(&self) -> impl Iterator<Item = &Row> {
+        self.rows
+            .iter()
+            .filter(|row| self.focus.is_some_and(|focus| focus.label() != row.label))
+    }
 
-    for column in 0..columns {
-        let position = if columns > 1 {
-            column as f32 / (columns - 1) as f32 * last as f32
+    fn core_height(&self) -> f32 {
+        match self.cores.len() {
+            0 => 0.0,
+            n if n <= 8 => n.div_ceil(2) as f32 * 27.0,
+            _ => 56.0,
+        }
+    }
+
+    fn detail_limit(&self) -> usize {
+        self.detail_rows
+            .len()
+            .min(if self.has_process_table() { 5 } else { 14 })
+    }
+
+    fn content_height(&self) -> f32 {
+        if self.focus.is_none() {
+            return self.rows.len().max(1) as f32 * SUMMARY_ROW + 10.0;
+        }
+        74.0 + self.core_height() + self.detail_limit() as f32 * DETAIL
+    }
+
+    fn process_limit(&self) -> usize {
+        let room =
+            MAX_HEIGHT - TOP - self.content_height() - PAD - self.status_height() - 10.0 - 37.0;
+        ((room / 23.0).floor() as usize).clamp(1, PROCESS_ROWS)
+    }
+
+    fn status_height(&self) -> f32 {
+        if self.secondary().next().is_some() {
+            STATUS
         } else {
             0.0
+        }
+    }
+}
+
+pub fn width(scale: f32) -> f32 {
+    WIDTH * scale
+}
+
+pub fn height(model: &Model, scale: f32) -> f32 {
+    let table = if model.has_process_table() {
+        // Reserve the table while the first process query is pending.
+        let limit = model.process_limit();
+        let n = if model.processes.is_empty() && model.process_status == WAITING {
+            limit
+        } else {
+            model.processes.len().clamp(1, limit)
         };
-        let low = position.floor() as usize;
-        let high = (low + 1).min(last);
-        let fraction = position - low as f32;
-        let value = values[low] * (1.0 - fraction) + values[high] * fraction;
+        10.0 + 37.0 + 23.0 * n as f32
+    } else {
+        0.0
+    };
+    (TOP + model.content_height() + table + model.status_height() + PAD) * scale
+}
 
-        let normalized = (value.clamp(0.0, 100.0) / 100.0).clamp(0.0, 1.0);
-        let bar = (height * normalized).max(1.0);
-        surface.fill_rect(x + column as f32, y + height - bar, 1.0, bar, color);
+pub(crate) fn unavailable(focus: Option<Focus>) -> &'static str {
+    match focus {
+        Some(Focus::Battery) => "No battery detected",
+        Some(Focus::Gpu) => "GPU counters unavailable",
+        Some(Focus::Network) => "No active network adapters",
+        Some(Focus::Disk) => "Disk counters unavailable",
+        _ => "Waiting for system readings…",
     }
 }
 
-/// Labelled per-core grid: core number, frequency, percentage and meter.
-pub(crate) fn core_grid(
-    surface: &mut Surface,
-    text: &mut TextEngine,
-    cores: &[CoreReadout],
-    (x, y, width): (f32, f32, f32),
-    columns: usize,
-    scale: f32,
-    palette: &Palette,
-) {
-    if cores.is_empty() || width < 40.0 {
-        return;
+fn summary(ui: &mut Panel<'_>, model: &Model) {
+    let p = ui.palette;
+    let w = WIDTH - 2.0 * PAD;
+    ui.card((PAD, TOP, w, model.content_height()));
+    if model.rows.is_empty() {
+        ui.label(
+            unavailable(None),
+            (24.0, TOP + 17.0, w - 24.0),
+            12.0,
+            false,
+            Align::Left,
+            p.text_muted,
+        );
     }
-    let columns = columns.max(1);
-    let gap = 10.0 * scale;
-    let cell_width =
-        ((width - gap * (columns.saturating_sub(1)) as f32) / columns as f32).max(20.0);
-    let cell_height = CORE_CELL_HEIGHT * scale;
-
-    for (index, core) in cores.iter().enumerate() {
-        let column = index % columns;
-        let row = index / columns;
-        let cx = x + column as f32 * (cell_width + gap);
-        let cy = y + row as f32 * cell_height;
-
-        let label = format!("Core {}", index + 1);
-        let _ = text.draw(
-            surface,
-            &label,
-            (cx, cy, cell_width, 11.0 * scale),
-            TextStyle::new(8.5 * scale, true, Align::Left),
-            palette.text_muted,
-        );
-        let value = format_percent(core.percent);
-        let _ = text.draw(
-            surface,
-            &value,
-            (cx, cy, cell_width, 11.0 * scale),
-            TextStyle::new(8.5 * scale, true, Align::Right),
-            palette.value_color(core.percent, 85.0, 95.0),
-        );
-        if let Some(mhz) = core.mhz {
-            let frequency = format_frequency(mhz);
-            let _ = text.draw(
-                surface,
-                &frequency,
-                (cx, cy + 12.0 * scale, cell_width, 9.0 * scale),
-                TextStyle::new(7.0 * scale, false, Align::Left),
-                palette.text_muted,
-            );
+    for (i, row) in model.rows.iter().enumerate() {
+        let y = TOP + 5.0 + i as f32 * SUMMARY_ROW;
+        if i > 0 {
+            ui.rule(24.0, y, w - 24.0);
         }
-
-        let meter_y = cy + 22.0 * scale;
-        surface.fill_round_rect(
-            cx,
-            meter_y,
-            cell_width,
-            3.0 * scale,
-            1.5 * scale,
-            palette.meter_track,
+        ui.label(
+            row.label,
+            (24.0, y + 3.0, 80.0),
+            13.0,
+            true,
+            Align::Left,
+            p.text_primary,
         );
-        let filled = cell_width * (core.percent.clamp(0.0, 100.0) / 100.0);
-        if filled > 0.5 {
-            let tone = if core.percent >= 95.0 {
-                palette.critical
-            } else if core.percent >= 85.0 {
-                palette.warning
-            } else {
-                palette.accent
-            };
-            surface.fill_round_rect(cx, meter_y, filled, 3.0 * scale, 1.5 * scale, tone);
-        }
+        ui.chart(row, (112.0, y + 4.0, 122.0, 14.0));
+        ui.label(
+            &row.value,
+            (106.0, y + 1.0, w - 106.0),
+            15.0,
+            true,
+            Align::Right,
+            row.value_color(p),
+        );
+        ui.label(
+            &row.detail,
+            (24.0, y + 21.0, w - 24.0),
+            11.0,
+            false,
+            Align::Left,
+            p.text_muted,
+        );
     }
 }
 
-/// Draw the panel. Returns its size in physical pixels.
-///
-/// `mica` makes the panel lightly translucent so the taskbar shows through a
-/// little, matching the DWM backdrop on the framed windows. It is transparency,
-/// not a blur: the layered window cannot host a composition backdrop.
+fn focused(ui: &mut Panel<'_>, model: &Model) {
+    let p = ui.palette;
+    let w = WIDTH - 2.0 * PAD;
+    let inner = w - 24.0;
+    ui.card((PAD, TOP, w, model.content_height()));
+    if let Some(row) = model.primary() {
+        let size = if row.label == "Network" { 19.0 } else { 25.0 };
+        let value_width = if row.series.is_empty() { inner } else { 105.0 };
+        ui.label(
+            &row.value,
+            (24.0, TOP + 6.0, value_width),
+            size,
+            true,
+            Align::Left,
+            row.value_color(p),
+        );
+        ui.chart(row, (136.0, TOP + 12.0, inner - 112.0, 26.0));
+        ui.label(
+            &row.detail,
+            (24.0, TOP + 44.0, inner),
+            11.5,
+            false,
+            Align::Left,
+            p.text_muted,
+        );
+    } else {
+        ui.label(
+            unavailable(model.focus),
+            (24.0, TOP + 26.0, inner),
+            13.0,
+            false,
+            Align::Left,
+            p.text_muted,
+        );
+    }
+    let y = TOP + 68.0;
+    ui.cores(&model.cores, (24.0, y, inner, model.core_height()), 2);
+    ui.details(
+        &model.detail_rows,
+        (24.0, y + model.core_height(), inner),
+        DETAIL,
+        model.detail_limit(),
+    );
+}
+
+/// The layered HWND needs transparent corners. Mica mode uses a translucent
+/// tint here, with opaque cards so busy backgrounds cannot obscure readings.
 pub fn render(
     surface: &mut Surface,
     text: &mut TextEngine,
@@ -898,203 +937,70 @@ pub fn render(
     scale: f32,
     mica: bool,
 ) -> (f32, f32) {
-    let padding = space::L * scale;
-    let width = width(scale);
-    let height = height(model, scale);
-
-    let background = if mica {
-        palette.surface.with_alpha(232)
-    } else {
-        palette.surface
-    };
-    surface.begin(background);
-    surface.fill_round_rect(0.0, 0.0, width, height, radius::PANEL * scale, background);
-
-    let mut y = padding;
-    let _ = text.draw(
+    let p = palette;
+    let h = height(model, 1.0);
+    surface.begin(Color::transparent());
+    let mut ui = Panel {
         surface,
-        &model.header,
-        (padding, y, width - padding * 2.0, 16.0 * scale),
-        header_style(scale),
-        palette.text_muted,
+        text,
+        palette,
+        scale,
+    };
+    let panel = (0.5, 0.5, WIDTH - 1.0, h - 1.0);
+    ui.fill(
+        panel,
+        radius::PANEL,
+        if mica {
+            p.surface.with_alpha(224)
+        } else {
+            p.surface
+        },
     );
-    y += 18.0 * scale + space::S * scale;
-
-    for (index, row) in model.rows.iter().enumerate() {
-        let row_height = 52.0 * scale;
-        let focused = model.focus.is_some_and(|focus| focus.label() == row.label);
-
-        if focused {
-            surface.fill_rect(
-                padding - space::XS * scale,
-                y,
-                2.0 * scale,
-                14.0 * scale,
-                palette.accent,
-            );
-        }
-
-        let _ = text.draw(
-            surface,
-            row.label,
-            (padding, y, 120.0 * scale, 14.0 * scale),
-            label_style(scale),
-            if focused {
-                palette.accent
-            } else {
-                palette.text_muted
-            },
-        );
-        let _ = text.draw(
-            surface,
-            &row.value,
-            (
-                width - padding - 140.0 * scale,
-                y,
-                140.0 * scale,
-                16.0 * scale,
-            ),
-            value_style(scale),
-            row.value_color(palette),
-        );
-        let _ = text.draw(
-            surface,
-            &row.detail,
-            (
-                padding,
-                y + 16.0 * scale,
-                width - padding * 2.0,
-                12.0 * scale,
-            ),
-            detail_style(scale),
-            palette.text_muted,
-        );
-
-        if !row.series.is_empty() {
-            sparkline(
-                surface,
-                &row.series,
-                (
-                    padding,
-                    y + 29.0 * scale,
-                    width - padding * 2.0,
-                    16.0 * scale,
-                ),
-                row.chart_color(palette).scaled_alpha(0.75),
-                palette.meter_track,
-            );
-        }
-
-        y += row_height;
-
-        if index == 0 {
-            if !model.cores.is_empty() {
-                core_grid(
-                    surface,
-                    text,
-                    &model.cores,
-                    (padding, y + 3.0 * scale, width - padding * 2.0),
-                    2,
-                    scale,
-                    palette,
-                );
-                y += core_grid_height(model.cores.len(), 2) * scale;
-            }
-
-            for detail in &model.detail_rows {
-                let value_width = 190.0 * scale;
-                let _ = text.draw(
-                    surface,
-                    &detail.label,
-                    (
-                        padding,
-                        y,
-                        width - padding * 2.0 - value_width - space::S * scale,
-                        14.0 * scale,
-                    ),
-                    process_style(scale, false),
-                    palette.text_primary,
-                );
-                let _ = text.draw(
-                    surface,
-                    &detail.value,
-                    (width - padding - value_width, y, value_width, 14.0 * scale),
-                    process_value_style(scale),
-                    palette.text_muted,
-                );
-                y += DETAIL_ROW_HEIGHT * scale;
-            }
-        }
+    ui.outline(panel, radius::PANEL, 1.0, p.text_primary.scaled_alpha(0.2));
+    let heading = model.focus.map(Focus::label).unwrap_or("StatLine");
+    ui.label(
+        heading,
+        (17.0, 10.0, 114.0),
+        17.0,
+        true,
+        Align::Left,
+        p.text_primary,
+    );
+    ui.label(
+        &model.header,
+        (133.0, 15.0, WIDTH - 150.0),
+        11.0,
+        false,
+        Align::Right,
+        p.text_muted,
+    );
+    if model.focus.is_none() {
+        summary(&mut ui, model);
+    } else {
+        focused(&mut ui, model);
     }
-
-    if !model.processes.is_empty() {
-        y += space::M * scale;
-        surface.fill_rect(
-            padding,
-            y,
-            width - padding * 2.0,
-            1.0,
-            palette.surface_border,
+    if model.has_process_table() {
+        ui.processes(
+            model,
+            (PAD, TOP + model.content_height() + 10.0, WIDTH - PAD * 2.0),
+            model.process_limit(),
+            true,
         );
-        y += 1.0 + space::XS * scale;
-
-        let heading = match model.focus {
-            Some(Focus::Cpu) => "TOP PROCESSES \u{00b7} CPU",
-            Some(Focus::Memory) => "TOP PROCESSES \u{00b7} MEMORY",
-            _ => "TOP PROCESSES",
-        };
-        let _ = text.draw(
-            surface,
-            heading,
-            (padding, y, width - padding * 2.0, 12.0 * scale),
-            TextStyle::new(8.0 * scale, true, Align::Left),
-            palette.text_muted,
-        );
-        y += 12.0 * scale + space::XXS * scale;
-
-        let memory_width = 78.0 * scale;
-        let cpu_width = 38.0 * scale;
-        let gap = space::M * scale;
-        let name_width = width - padding * 2.0 - memory_width - cpu_width - gap * 2.0;
-
-        for process in model.processes.iter().take(PROCESS_ROWS) {
-            let _ = text.draw(
-                surface,
-                &process.name,
-                (padding, y, name_width, 14.0 * scale),
-                process_style(scale, false),
-                palette.text_primary,
-            );
-            let _ = text.draw(
-                surface,
-                &process.cpu,
-                (
-                    width - padding - memory_width - gap - cpu_width,
-                    y,
-                    cpu_width,
-                    14.0 * scale,
-                ),
-                process_value_style(scale),
-                palette.text_primary,
-            );
-            let _ = text.draw(
-                surface,
-                &process.memory,
-                (
-                    width - padding - memory_width,
-                    y,
-                    memory_width,
-                    14.0 * scale,
-                ),
-                process_value_style(scale),
-                palette.text_muted,
-            );
-            y += PROCESS_ROW_HEIGHT * scale;
-        }
     }
-
+    let status_y = h - STATUS + 2.0;
+    for (i, row) in model.secondary().enumerate() {
+        let label = format!("{}   {}", row.label, row.value);
+        ui.label(
+            &label,
+            (18.0 + 164.0 * i as f32, status_y, 160.0),
+            12.0,
+            true,
+            if i == 0 { Align::Left } else { Align::Right },
+            p.text_muted,
+        );
+    }
     surface.end();
-    (width, height)
+    (WIDTH * scale, h * scale)
 }
 
 #[cfg(test)]
@@ -1142,6 +1048,29 @@ mod tests {
         };
         let model = model(&snapshot(), &history);
         assert_eq!(model.rows[0].series, vec![10.0, 20.0, 30.0]);
+    }
+
+    #[test]
+    fn layered_corners_remain_clear_in_both_material_modes() {
+        let model = model(&snapshot(), &History::default());
+        let mut renderer = statline_render::Renderer::new().expect("Direct2D");
+        let mut canvas = renderer
+            .surface(width(1.0) as u32, height(&model, 1.0) as u32)
+            .expect("flyout canvas");
+        let p = Palette::dark(Color::rgb(100, 190, 255));
+        for mica in [false, true] {
+            render(&mut canvas, &mut renderer.text, &p, &model, 1.0, mica);
+            let pixels = canvas.pixels_rgba();
+            let w = canvas.width() as usize;
+            let h = canvas.height() as usize;
+            for i in [0, w - 1, w * (h - 1), w * h - 1] {
+                assert_eq!(pixels[i * 4 + 3], 0);
+            }
+            assert_eq!(
+                pixels[(6 * w + w / 2) * 4 + 3],
+                if mica { 224 } else { 255 }
+            );
+        }
     }
 
     #[test]
@@ -1456,24 +1385,56 @@ mod tests {
     }
 
     #[test]
-    fn core_grid_rows_round_up() {
-        assert_eq!(core_grid_rows(8, 2), 4);
-        assert_eq!(core_grid_rows(8, 4), 2);
-        assert_eq!(core_grid_rows(5, 4), 2);
-        assert_eq!(core_grid_rows(0, 2), 0);
-        assert!(core_grid_height(8, 2) > core_grid_height(8, 4));
+    fn flyout_is_bounded_and_stable_while_loading() {
+        let mut panel = model(&snapshot(), &History::default());
+        let pending = height(&panel, 1.0);
+        panel.processes = vec![ProcessRow::default(); 12];
+        assert_eq!(height(&panel, 1.0), pending);
+        panel.rows.resize(7, Row::default());
+        assert!(height(&panel, 1.0) <= MAX_HEIGHT);
+        panel.focus = Some(Focus::Cpu);
+        panel.cores = vec![CoreReadout::default(); 128];
+        panel.detail_rows = vec![DetailRow::default(); 100];
+        assert!(height(&panel, 1.25) <= MAX_HEIGHT * 1.25);
     }
 
     #[test]
-    fn process_section_adds_height() {
-        let plain = model(&snapshot(), &History::default());
-        let mut with_processes = plain.clone();
-        with_processes.processes = vec![ProcessRow::default(); 6];
-        // Six rows are present but only PROCESS_ROWS are drawn.
-        assert_eq!(
-            height(&with_processes, 1.0) - height(&plain, 1.0),
-            (space::M + 1.0 + space::XS + 12.0 + space::XXS)
-                + PROCESS_ROWS as f32 * PROCESS_ROW_HEIGHT
+    fn cpu_and_gpu_use_independent_rankings_and_preserve_group_counts() {
+        let mut snap = snapshot();
+        let process = |name: &str, cpu: f32, gpu: f32| ProcessEntry {
+            name: name.to_string(),
+            pid: 1,
+            threads: 16,
+            instances: 3,
+            cpu_percent: Some(cpu),
+            gpu_percent: Some(gpu),
+            working_set_bytes: 10,
+        };
+        snap.processes = Some(ProcessSample {
+            cpu_interval: None,
+            total: 6,
+            top: vec![process("Editor", 1.0, 0.4), process("Browser", 3.0, 0.0)],
+        });
+        let build =
+            |focus| model_focused(&snap, &History::default(), Some(focus), UnitSystem::Binary);
+        assert_eq!(build(Focus::Cpu).processes[0].name, "Browser (3)");
+        let gpu = build(Focus::Gpu);
+        assert_eq!(gpu.processes.len(), 1);
+        assert_eq!(gpu.processes[0].gpu, "0.4%");
+        assert_eq!(gpu.processes[0].cpu, "1.0%");
+        assert_eq!(gpu.processes[0].name, "Editor (3)");
+    }
+
+    #[test]
+    fn system_without_thermal_sensor_still_has_a_card() {
+        let mut snap = snapshot();
+        snap.system = Some(statline_core::model::SystemSample::default());
+        let panel = model_focused(
+            &snap,
+            &History::default(),
+            Some(Focus::System),
+            UnitSystem::Binary,
         );
+        assert_eq!(panel.primary().map(|r| r.label), Some("System"));
     }
 }

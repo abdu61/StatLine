@@ -1,54 +1,64 @@
-//! The settings window.
-//!
-//! A frameless-by-content but normally framed tool window: four rows you click
-//! to cycle, applied immediately and persisted atomically. It owns its own
-//! renderer so it also works under `--tray-only`, where there is no strip host.
+//! Settings run even in tray-only mode, with a dedicated framed canvas.
 
+use crate::dashboard_host::FrameCanvas;
 use crate::strip_host;
 use statline_config::{INTERVALS_MS, Settings};
-use statline_render::{Palette, Renderer, Surface};
+use statline_render::Renderer;
 use statline_ui::settings;
-use statline_win::{HWND, LPARAM, LRESULT, WPARAM, autostart, paths, taskbar, theme, window};
+use statline_win::window::{FrameEvent, FrameHandler, FrameOptions};
+use statline_win::{HWND, autostart, paths, taskbar, theme, window};
+use std::cell::{Cell, RefCell};
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicPtr, Ordering};
-use windows::Win32::Foundation::RECT;
-use windows::Win32::Graphics::Gdi::{BeginPaint, EndPaint, InvalidateRect, PAINTSTRUCT};
-use windows::Win32::UI::WindowsAndMessaging::{
-    DefWindowProcW, DestroyWindow, GetClientRect, WM_CLOSE, WM_DESTROY, WM_KEYDOWN, WM_LBUTTONUP,
-    WM_PAINT, WM_SIZE,
-};
 
 const CLASS: &str = "StatLineSettingsWindow";
 
-/// Pointer to the live window, for its own procedure.
-static SETTINGS_WINDOW: AtomicPtr<SettingsWindow> = AtomicPtr::new(std::ptr::null_mut());
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct SystemAppearance {
+    dark: bool,
+    transparency: bool,
+    accent: Option<(u8, u8, u8)>,
+}
+
+thread_local! {
+    static SETTINGS_WINDOW: RefCell<Option<SettingsWindow>> = const { RefCell::new(None) };
+    static LAST_APPEARANCE: Cell<Option<SystemAppearance>> = const { Cell::new(None) };
+}
 
 struct SettingsWindow {
-    hwnd: HWND,
-    surface: Option<Surface>,
-    renderer: Renderer,
+    canvas: FrameCanvas,
     settings: Settings,
     path: PathBuf,
     model: settings::Model,
-    scale: f32,
-    palette: Palette,
+}
+
+fn with_window<T>(action: impl FnOnce(&mut SettingsWindow) -> T) -> Option<T> {
+    SETTINGS_WINDOW.with(|slot| slot.try_borrow_mut().ok()?.as_mut().map(action))
+}
+
+/// System setting broadcasts cover many unrelated changes. Reapply only when
+/// the app theme, transparency preference or accent actually changed.
+pub fn refresh_appearance() {
+    let current = SystemAppearance {
+        dark: theme::is_dark_mode(),
+        transparency: theme::transparency_enabled(),
+        accent: theme::accent_rgb(),
+    };
+    if LAST_APPEARANCE.replace(Some(current)) == Some(current) {
+        return;
+    }
+    if with_window(SettingsWindow::apply).is_none() {
+        if let Ok(settings) = Settings::load_or_default(&paths::settings_file()) {
+            let dark = settings.appearance.theme.resolve_dark(current.dark);
+            strip_host::apply_settings(&settings, dark);
+        }
+    }
 }
 
 /// Open the settings window, or close it when it is already open.
 pub fn toggle() {
-    let pointer = SETTINGS_WINDOW.load(Ordering::Acquire);
-    if !pointer.is_null() {
-        // SAFETY: the pointer is the boxed window published below; the window
-        // procedure drops and clears it on WM_DESTROY.
-        let hwnd = unsafe { (*pointer).hwnd };
-        // SAFETY: our window on this thread.
-        unsafe {
-            let _ = DestroyWindow(hwnd);
-        }
-        return;
-    }
-
-    if let Err(error) = open() {
+    if let Some(hwnd) = with_window(|window| window.canvas.hwnd) {
+        statline_win::destroy_window(hwnd);
+    } else if let Err(error) = open() {
         log::error!("could not open settings: {error}");
     }
 }
@@ -76,35 +86,24 @@ fn open() -> windows::core::Result<()> {
         .resolve_dark(theme::is_dark_mode());
     let palette = strip_host::palette(dark, settings.appearance.accent);
 
-    // Client area plus an allowance for the frame; render() fills the client.
-    let width = settings::width(scale) as i32 + (20.0 * scale) as i32;
-    let height = settings::height(&model, scale) as i32 + (44.0 * scale) as i32;
-
     let renderer = Renderer::new()?;
-    let hwnd = window::create_frame_window(
+    let hwnd = window::create_frame_window::<SettingsWindow>(
         CLASS,
         "StatLine Settings",
-        Some(settings_proc),
-        window::FrameOptions {
-            width,
-            height,
-            dark,
-            mica: settings.appearance.mica,
+        FrameOptions {
+            width: settings::width(scale).round() as i32,
+            height: settings::height(&model, scale).round() as i32,
+            dpi: (scale * 96.0).round() as u32,
             bounds: None,
         },
     )?;
-    let mut window = Box::new(SettingsWindow {
-        hwnd,
-        surface: None,
-        renderer,
+    SETTINGS_WINDOW.set(Some(SettingsWindow {
+        canvas: FrameCanvas::new(hwnd, renderer, palette, settings.appearance.mica),
         settings,
         path,
         model,
-        scale,
-        palette,
-    });
-    window.render();
-    SETTINGS_WINDOW.store(Box::into_raw(window), Ordering::Release);
+    }));
+    window::show_frame(hwnd);
     log::info!("settings window opened");
     Ok(())
 }
@@ -128,12 +127,9 @@ fn cycle_setting(settings: &mut Settings, index: usize) -> bool {
         5 => settings.appearance.accent = settings.appearance.accent.next(),
         6 => settings.appearance.mica = !settings.appearance.mica,
         7 => settings.general.strip_placement = settings.general.strip_placement.next(),
-        // Owned by the caller; toggling the flag here would claim success before
-        // the registry write happened.
         8 => settings.general.run_at_startup = !settings.general.run_at_startup,
-        9 => settings.modules.order.rotate(),
-        // Also owned by the caller: it must reach the sampler as well.
-        10 => settings.general.wifi_details = !settings.general.wifi_details,
+        9 => settings.general.wifi_details = !settings.general.wifi_details,
+        10 => settings.modules.order.rotate(),
         11 => settings.modules.cpu = !settings.modules.cpu,
         12 => settings.modules.memory = !settings.modules.memory,
         13 => settings.modules.gpu = !settings.modules.gpu,
@@ -228,11 +224,11 @@ fn build_model(settings: &Settings) -> settings::Model {
             // The only setting that triggers an operating-system prompt, so it
             // has to fit one line and say the consequence before it happens.
             Some(String::from(
-                "Windows will ask for location permission before it reveals the network name.",
+                "Windows may ask for location access to show the Wi-Fi name.",
             ))
         } else if settings.appearance.mica {
             Some(String::from(
-                "Mica blurs the desktop through DWM; it can cost GPU power and battery.",
+                "Mica can increase GPU use and shorten battery life.",
             ))
         } else {
             None
@@ -243,52 +239,34 @@ fn build_model(settings: &Settings) -> settings::Model {
 
 impl SettingsWindow {
     fn click(&mut self, y: f32) {
-        let Some(index) = settings::row_at(&self.model, y, self.scale) else {
+        let Some(index) = settings::row_at(&self.model, y, self.canvas.scale) else {
             return;
         };
-        if !self.cycle(index) {
+        let mut next = self.settings.clone();
+        if !cycle_setting(&mut next, index) {
             return;
         }
-        if let Err(error) = self.settings.save(&self.path) {
+        // A failed write must not silently apply a setting that disappears
+        // next launch. The startup registry remains authoritative if changed.
+        if next.general.run_at_startup != self.settings.general.run_at_startup {
+            if let Err(error) = autostart::set_enabled(next.general.run_at_startup) {
+                log::warn!("could not change the startup entry: {error}");
+                self.model.warning = Some("Windows could not update the startup setting.".into());
+                self.canvas.invalidate();
+                return;
+            }
+            self.settings.general.run_at_startup = next.general.run_at_startup;
+        }
+        if let Err(error) = next.save(&self.path) {
             log::warn!("could not save settings: {error}");
+            self.model = build_model(&self.settings);
+            self.model.warning = Some("Could not save settings. Check folder permissions.".into());
+            self.canvas.invalidate();
+            return;
         }
-        self.apply();
+        self.settings = next;
         self.model = build_model(&self.settings);
-        self.render();
-        self.invalidate();
-        log::info!("settings changed, saved to {}", self.path.display());
-    }
-
-    fn cycle(&mut self, index: usize) -> bool {
-        // Two rows need code beyond "flip a value": the startup entry can fail
-        // (a denied registry write), and Wi-Fi needs its sampler gate updated.
-        // Both still have an arm in `cycle_setting` so the row-alignment test
-        // sees them.
-        match index {
-            8 => {
-                let enabled = !self.settings.general.run_at_startup;
-                return match autostart::set_enabled(enabled) {
-                    Ok(()) => {
-                        self.settings.general.run_at_startup = enabled;
-                        true
-                    }
-                    Err(error) => {
-                        log::warn!("could not change the startup entry: {error}");
-                        false
-                    }
-                };
-            }
-            10 => {
-                let enabled = !self.settings.general.wifi_details;
-                self.settings.general.wifi_details = enabled;
-                if let Some(host) = strip_host::host() {
-                    host.set_wifi_details(enabled);
-                }
-                return true;
-            }
-            _ => {}
-        }
-        cycle_setting(&mut self.settings, index)
+        self.apply();
     }
 
     fn apply(&mut self) {
@@ -297,50 +275,40 @@ impl SettingsWindow {
             .appearance
             .theme
             .resolve_dark(theme::is_dark_mode());
-        self.palette = strip_host::palette(dark, self.settings.appearance.accent);
+
+        let palette = strip_host::palette(dark, self.settings.appearance.accent);
+        self.canvas
+            .apply_style(palette, self.settings.appearance.mica);
         strip_host::apply_settings(&self.settings, dark);
-        window::set_backdrop(self.hwnd, self.settings.appearance.mica);
     }
+}
 
-    fn render(&mut self) {
-        let mut client = RECT::default();
-        // SAFETY: valid out-parameter for a live window.
-        unsafe {
-            let _ = GetClientRect(self.hwnd, &mut client);
-        }
-        let width = (client.right - client.left).max(1) as u32;
-        let height = (client.bottom - client.top).max(1) as u32;
+impl FrameHandler for SettingsWindow {
+    const MIN_SIZE: (i32, i32) = (440, 530);
 
-        let needs_surface = self
-            .surface
-            .as_ref()
-            .map(|surface| surface.width() != width || surface.height() != height)
-            .unwrap_or(true);
-        if needs_surface {
-            match self.renderer.surface(width, height) {
-                Ok(surface) => self.surface = Some(surface),
-                Err(error) => {
-                    log::error!("could not allocate settings surface: {error}");
-                    return;
-                }
+    fn on_event(_hwnd: HWND, event: FrameEvent) {
+        match event {
+            FrameEvent::Click { y, .. } => {
+                with_window(|window| window.click(y));
             }
-        }
-
-        if let Some(surface) = self.surface.as_mut() {
-            settings::render(
-                surface,
-                &mut self.renderer.text,
-                &self.palette,
-                &self.model,
-                self.scale,
-            );
-        }
-    }
-
-    fn invalidate(&self) {
-        // SAFETY: our window; a null rect invalidates the whole client area.
-        unsafe {
-            let _ = InvalidateRect(Some(self.hwnd), None, false);
+            FrameEvent::Paint(paint) => {
+                with_window(|window| {
+                    let design = (settings::width(1.0), settings::height(&window.model, 1.0));
+                    window
+                        .canvas
+                        .paint(paint, design, |surface, text, palette, scale| {
+                            settings::render(surface, text, palette, &window.model, scale);
+                        });
+                });
+            }
+            FrameEvent::AppearanceChanged => {
+                with_window(SettingsWindow::apply);
+            }
+            FrameEvent::Closed => {
+                SETTINGS_WINDOW.set(None);
+                log::info!("settings window closed");
+            }
+            FrameEvent::Moved | FrameEvent::Key { .. } => {}
         }
     }
 }
@@ -351,87 +319,6 @@ fn next_interval(current: u32) -> u32 {
         .position(|value| *value == current)
         .unwrap_or(0);
     INTERVALS_MS[(index + 1) % INTERVALS_MS.len()]
-}
-
-fn window_ref() -> Option<&'static mut SettingsWindow> {
-    let pointer = SETTINGS_WINDOW.load(Ordering::Acquire);
-    if pointer.is_null() {
-        None
-    } else {
-        // SAFETY: the pointer is set from a boxed window and cleared in its
-        // WM_DESTROY handler, on the UI thread that dispatches these messages.
-        Some(unsafe { &mut *pointer })
-    }
-}
-
-unsafe extern "system" fn settings_proc(
-    hwnd: HWND,
-    msg: u32,
-    wparam: WPARAM,
-    lparam: LPARAM,
-) -> LRESULT {
-    match msg {
-        WM_LBUTTONUP => {
-            let y = (lparam.0 >> 16) as i16 as f32;
-            if let Some(window) = window_ref() {
-                window.click(y);
-            }
-            LRESULT(0)
-        }
-        WM_KEYDOWN => {
-            if wparam.0 == 0x1B {
-                // SAFETY: our window.
-                unsafe {
-                    let _ = DestroyWindow(hwnd);
-                }
-            }
-            LRESULT(0)
-        }
-        WM_SIZE => {
-            if let Some(window) = window_ref() {
-                window.render();
-                window.invalidate();
-            }
-            LRESULT(0)
-        }
-        WM_PAINT => {
-            // SAFETY: standard begin/end paint pair; blit our DIB if ready.
-            unsafe {
-                let mut ps = PAINTSTRUCT::default();
-                let hdc = BeginPaint(hwnd, &mut ps);
-                if let Some(window) = window_ref() {
-                    if let Some(surface) = window.surface.as_ref() {
-                        let mut client = RECT::default();
-                        let _ = GetClientRect(hwnd, &mut client);
-                        surface.blit_to(hdc, client.right, client.bottom);
-                    }
-                }
-                let _ = EndPaint(hwnd, &ps);
-            }
-            LRESULT(0)
-        }
-        WM_CLOSE => {
-            // SAFETY: our window.
-            unsafe {
-                let _ = DestroyWindow(hwnd);
-            }
-            LRESULT(0)
-        }
-        WM_DESTROY => {
-            let pointer = SETTINGS_WINDOW.swap(std::ptr::null_mut(), Ordering::Acquire);
-            if !pointer.is_null() {
-                // SAFETY: the pointer came from Box::into_raw in `open`, and
-                // this is the only place it is reclaimed.
-                drop(unsafe { Box::from_raw(pointer) });
-            }
-            log::info!("settings window closed");
-            LRESULT(0)
-        }
-        _ => {
-            // SAFETY: forwarding the exact arguments received by the procedure.
-            unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) }
-        }
-    }
 }
 
 #[cfg(test)]
@@ -478,9 +365,9 @@ mod tests {
                 model.rows[index].label
             );
             assert_ne!(
-                settings,
-                Settings::default(),
-                "row {index} ({}) returned success but changed nothing",
+                build_model(&settings).rows[index].value,
+                model.rows[index].value,
+                "row {index} ({}) did not update its own value",
                 model.rows[index].label
             );
         }

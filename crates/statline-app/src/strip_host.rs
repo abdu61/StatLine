@@ -1,8 +1,7 @@
 //! Hosts the taskbar strip window and keeps it in sync with the sampler.
 //!
-//! Everything here runs on the UI thread. The host is created once, boxed, and
-//! published through a process-wide pointer that the strip's window procedure
-//! reads on every timer tick and mouse message.
+//! Window callbacks share the host only on the UI thread. RefCell prevents
+//! reentrant Win32 messages from aliasing an active mutable borrow.
 
 use crate::dashboard_host::Dashboard;
 use crate::flyout_host::Flyout;
@@ -14,19 +13,22 @@ use statline_metrics::thread::SamplerThread;
 use statline_render::{Color, Palette, Renderer, Surface};
 use statline_ui::{flyout, render, strip};
 use statline_win::menus::MenuState;
+use statline_win::window;
 use statline_win::{HWND, LPARAM, LRESULT, WPARAM, menus, strip_window, taskbar, theme};
-use std::sync::atomic::{AtomicPtr, Ordering};
+use std::cell::RefCell;
 use std::time::Duration;
 use windows::Win32::Foundation::RECT;
-use windows::Win32::UI::Input::KeyboardAndMouse::{TME_LEAVE, TRACKMOUSEEVENT, TrackMouseEvent};
-use windows::Win32::UI::WindowsAndMessaging::{FindWindowW, PostMessageW, WM_COMMAND};
-use windows::core::w;
+use windows::Win32::UI::WindowsAndMessaging::WM_COMMAND;
 
-/// Pointer to the single host instance, read by the window procedure.
-///
-/// The UI thread is the only writer and reader, so a relaxed atomic is enough
-/// and avoids a lock on the paint path.
-static HOST: AtomicPtr<Host> = AtomicPtr::new(std::ptr::null_mut());
+thread_local! {
+    static HOST: RefCell<Option<Host>> = const { RefCell::new(None) };
+}
+
+fn with_host<T>(action: impl FnOnce(&mut Host) -> T) -> Option<T> {
+    HOST.with(|slot| slot.try_borrow_mut().ok()?.as_mut().map(action))
+}
+
+pub struct StripSession;
 
 const TIMER_ID: usize = 1;
 /// How often the taskbar geometry is re-read even when its rect is unchanged.
@@ -39,6 +41,7 @@ const FULLSCREEN_REFRESH: Duration = Duration::from_millis(500);
 const WM_MOUSELEAVE: u32 = 0x02A3;
 
 pub struct Host {
+    message: HWND,
     renderer: Renderer,
     sampler: SamplerThread,
     surface: Option<Surface>,
@@ -49,6 +52,7 @@ pub struct Host {
     /// Vertical inset from the taskbar, in device-independent pixels. Smaller
     /// means a taller strip; the density setting chooses it.
     inset: f32,
+    interval_ms: u32,
     logged_first_frame: bool,
     visible: bool,
     user_hidden: bool,
@@ -92,11 +96,7 @@ pub struct Host {
 
 impl Host {
     /// Start sampling and create the strip window. Must be called on the UI thread.
-    ///
-    /// The host is boxed so its address is stable: the window procedure reads it
-    /// through `HOST`, and a moved stack value would leave a dangling pointer
-    /// there (that bug crashed the process on the first timer tick).
-    pub fn start(palette: Palette) -> windows::core::Result<Box<Self>> {
+    pub fn start(message: HWND, palette: Palette) -> windows::core::Result<StripSession> {
         let geometry = taskbar::primary().ok_or_else(windows::core::Error::from_thread)?;
         let scale = geometry.dpi as f32 / 96.0;
         let inset = Density::default().inset();
@@ -107,7 +107,8 @@ impl Host {
         let sampler = SamplerThread::start(Duration::from_millis(1000));
         let (hwnd, parented) = create_window(height)?;
 
-        let mut host = Box::new(Self {
+        let mut host = Self {
+            message,
             renderer,
             sampler,
             surface: None,
@@ -116,6 +117,7 @@ impl Host {
             scale,
             height,
             inset,
+            interval_ms: 1000,
             logged_first_frame: false,
             visible: true,
             user_hidden: false,
@@ -141,10 +143,10 @@ impl Host {
             geometry_at: Some(std::time::Instant::now()),
             fullscreen_hidden: false,
             fullscreen_at: None,
-        });
-        HOST.store(host.as_mut() as *mut Host, Ordering::Release);
+        };
         host.tick();
-        Ok(host)
+        HOST.set(Some(host));
+        Ok(StripSession)
     }
 
     /// Recompute the readout, reposition and repaint.
@@ -160,7 +162,17 @@ impl Host {
         }
     }
 
+    fn sync_details(&mut self) {
+        let visible = self.flyout.is_open() || self.dashboard.is_open();
+        if self.details_visible != visible {
+            self.details_visible = visible;
+            self.sampler.set_detail_surfaces(visible);
+            log::info!("detail sampling {}", if visible { "on" } else { "off" });
+        }
+    }
+
     fn tick_inner(&mut self, trace: bool) {
+        self.sync_details();
         let Some(geometry) = self.refresh_geometry() else {
             self.set_visible(false);
             return;
@@ -185,18 +197,6 @@ impl Host {
         self.set_visible(!should_hide && !self.user_hidden);
         if should_hide {
             return;
-        }
-
-        // Detail sensors and the process table only run while a surface that
-        // shows them is open; the strip needs neither.
-        let details_visible = self.flyout.is_open() || self.dashboard.is_open();
-        if details_visible != self.details_visible {
-            self.details_visible = details_visible;
-            log::info!(
-                "detail sampling {}",
-                if details_visible { "on" } else { "off" }
-            );
-            self.sampler.set_detail_surfaces(details_visible);
         }
 
         let snapshot: std::sync::Arc<Snapshot> = self.sampler.snapshot();
@@ -231,9 +231,9 @@ impl Host {
         // hover state or the size changed. Comparing the drawn strings is the
         // cheapest honest test: the strip shows text, so identical text is an
         // identical frame.
-        let content = segments.clone();
+
         let needs_repaint =
-            size_changed || self.hovered != self.painted_hover || content != self.painted_segments;
+            size_changed || self.hovered != self.painted_hover || segments != self.painted_segments;
 
         if needs_repaint {
             let palette = self.active_palette();
@@ -257,13 +257,10 @@ impl Host {
                 self.segment_rects = metrics.segments;
             }
             self.painted_hover = self.hovered;
-            self.painted_segments = content;
+            self.painted_segments.clone_from(&segments);
         }
 
         self.flyout.record(&snapshot);
-        if self.flyout.is_open() {
-            self.flyout.refresh(&mut self.renderer, &snapshot);
-        }
         self.dashboard
             .refresh(&mut self.renderer, &snapshot, self.flyout.history());
         self.update_tray_tooltip(&segments);
@@ -279,6 +276,15 @@ impl Host {
             right: screen_left + width as i32,
             bottom: screen_top + self.height as i32,
         };
+        if self.flyout.is_open() {
+            self.flyout.set_anchor(segment_anchor(
+                rect,
+                self.flyout.focus(),
+                &segments,
+                &self.segment_rects,
+            ));
+            self.flyout.refresh(&mut self.renderer, &snapshot);
+        }
         // Moving the window on every tick made it twitch and swallowed clicks:
         // the mouse-down landed on one frame and the button-up on the next.
         let moved = self
@@ -346,6 +352,7 @@ impl Host {
         match create_window(self.height) {
             Ok((hwnd, parented)) => {
                 self.hwnd = hwnd;
+                strip_window::set_refresh_timer(hwnd, TIMER_ID, self.interval_ms);
                 self.parented = parented;
                 self.surface = None;
                 self.logged_first_frame = false;
@@ -382,6 +389,7 @@ impl Host {
 
     fn set_paused(&mut self, paused: bool) {
         self.paused = paused;
+        self.painted_segments.clear();
         self.sampler.set_paused(paused);
         self.tick();
     }
@@ -421,10 +429,8 @@ impl Host {
             return;
         }
         self.tray_tooltip = text.clone();
-        let Some(message) = message_window() else {
-            return;
-        };
-        match statline_win::tray::set_tooltip(message, crate::TRAY_ICON_ID, &text) {
+
+        match statline_win::tray::set_tooltip(self.message, crate::TRAY_ICON_ID, &text) {
             Ok(()) if !self.tray_tooltip_logged => {
                 // One line per session: confirms the mirror is live without
                 // logging on every tick.
@@ -434,15 +440,6 @@ impl Host {
             Ok(()) => {}
             Err(error) => log::debug!("could not update the tray tooltip: {error}"),
         }
-    }
-
-    /// Enable or disable the Wi-Fi SSID query on the sampler.
-    ///
-    /// Windows answers the SSID query with a location consent prompt, so this is
-    /// off until the user asks for it.
-    pub fn set_wifi_details(&mut self, enabled: bool) {
-        self.sampler.set_wifi_details(enabled);
-        self.tick();
     }
 
     /// Taskbar geometry, re-read only when it can actually have changed.
@@ -511,38 +508,39 @@ impl Host {
     }
 }
 
-impl Drop for Host {
+impl Drop for StripSession {
     fn drop(&mut self) {
-        HOST.store(std::ptr::null_mut(), Ordering::Release);
+        if let Some(mut host) = HOST.take() {
+            host.flyout.close();
+            host.dashboard.close();
+            strip_window::destroy(host.hwnd);
+        }
     }
 }
 
 /// Current menu state, for callers outside this module.
 pub fn menu_state() -> MenuState {
-    host().map(|host| host.menu_state()).unwrap_or_default()
+    with_host(|host| host.menu_state()).unwrap_or_default()
 }
 
 /// Toggle pause. Returns the new state when a strip exists.
 pub fn toggle_paused() -> Option<bool> {
-    let host = host()?;
-    let paused = !host.paused;
-    host.set_paused(paused);
-    Some(paused)
+    with_host(|host| {
+        let paused = !host.paused;
+        host.set_paused(paused);
+        paused
+    })
 }
 
 /// Open or close the companion window.
 pub fn toggle_dashboard() -> Option<bool> {
-    let host = host()?;
-    let snapshot = host.sampler.snapshot();
-    let history_is_open = host.dashboard.is_open();
-    if history_is_open {
-        host.dashboard.close();
-        Some(false)
-    } else {
+    with_host(|host| {
+        let snapshot = host.sampler.snapshot();
         host.dashboard
             .toggle(&mut host.renderer, &snapshot, host.flyout.history());
-        Some(true)
-    }
+        host.sync_details();
+        host.dashboard.is_open()
+    })
 }
 
 /// Switch the companion page (or open Settings) from its left nav.
@@ -556,21 +554,18 @@ pub fn select_dashboard_item(index: usize) {
     let Some(page) = Page::from_index(index) else {
         return;
     };
-    let Some(host) = host() else {
-        return;
-    };
-    host.dashboard.set_page(page);
-    let snapshot = host.sampler.snapshot();
-    host.dashboard
-        .refresh(&mut host.renderer, &snapshot, host.flyout.history());
-    log::info!("companion page: {}", page.label());
+    with_host(|host| {
+        host.dashboard.set_page(page);
+        let snapshot = host.sampler.snapshot();
+        host.dashboard
+            .refresh(&mut host.renderer, &snapshot, host.flyout.history());
+        log::info!("companion page: {}", page.label());
+    });
 }
 
 /// Switch the sampler to documented counters only (`--safe-mode`).
 pub fn set_safe_mode(enabled: bool) {
-    if let Some(host) = host() {
-        host.sampler.set_safe_mode(enabled);
-    }
+    with_host(|host| host.sampler.set_safe_mode(enabled));
 }
 
 /// Next/previous nav index, wrapping around the item list.
@@ -603,7 +598,7 @@ pub fn handle_companion_key(key: u32, ctrl: bool, current: usize) {
         return;
     }
     if key == VK_TAB {
-        let shift = unsafe { windows::Win32::UI::Input::KeyboardAndMouse::GetKeyState(0x10) < 0 };
+        let shift = window::shift_pressed();
         let count = statline_ui::dashboard::NAV_ITEMS.len();
         select_dashboard_item(cycle_index(current, count, shift));
         return;
@@ -615,9 +610,10 @@ pub fn handle_companion_key(key: u32, ctrl: bool, current: usize) {
 
 /// Show or hide the strip on user request.
 pub fn toggle_strip() -> Option<bool> {
-    let host = host()?;
-    host.toggle_strip();
-    Some(!host.user_hidden)
+    with_host(|host| {
+        host.toggle_strip();
+        !host.user_hidden
+    })
 }
 
 /// Apply settings that affect the live strip.
@@ -626,73 +622,74 @@ pub fn toggle_strip() -> Option<bool> {
 /// palette is shared with the flyout and companion so an open surface recolours
 /// on the next tick.
 pub fn apply_settings(settings: &Settings, dark: bool) {
-    let Some(host) = host() else {
-        return;
-    };
-    let palette = palette(dark, settings.appearance.accent);
-    host.palette = palette;
-    host.flyout.set_palette(palette);
-    host.dashboard.set_palette(palette);
-    host.placement = match settings.general.strip_placement {
-        StripPlacement::Right => taskbar::Placement::Right,
-        StripPlacement::Left => taskbar::Placement::Left,
-    };
-    host.units = match settings.general.units {
-        Units::Binary => UnitSystem::Binary,
-        Units::Decimal => UnitSystem::Decimal,
-    };
-    host.modules = strip::VisibleModules {
-        cpu: settings.modules.cpu,
-        memory: settings.modules.memory,
-        gpu: settings.modules.gpu,
-        disk: settings.modules.disk,
-        network: settings.modules.network,
-    };
-    host.flyout.set_units(host.units);
-    host.flyout.set_mica(settings.appearance.mica);
-    host.dashboard.set_units(host.units);
-    host.dashboard.set_mica(settings.appearance.mica);
+    with_host(|host| {
+        let palette = palette(dark, settings.appearance.accent);
+        host.palette = palette;
+        host.flyout.set_palette(palette);
+        host.dashboard.set_palette(palette);
+        host.placement = match settings.general.strip_placement {
+            StripPlacement::Right => taskbar::Placement::Right,
+            StripPlacement::Left => taskbar::Placement::Left,
+        };
+        host.units = match settings.general.units {
+            Units::Binary => UnitSystem::Binary,
+            Units::Decimal => UnitSystem::Decimal,
+        };
+        host.modules = strip::VisibleModules {
+            cpu: settings.modules.cpu,
+            memory: settings.modules.memory,
+            gpu: settings.modules.gpu,
+            disk: settings.modules.disk,
+            network: settings.modules.network,
+        };
+        host.flyout.set_units(host.units);
+        host.flyout.set_mica(settings.appearance.mica);
+        host.dashboard.set_units(host.units);
+        host.dashboard.set_mica(settings.appearance.mica);
 
-    // Order is stored as slot names; the strip walks them left to right.
-    host.order = settings
-        .modules
-        .order
-        .normalized()
-        .slots
-        .iter()
-        .map(|slot| slot.label())
-        .collect();
+        // Order is stored as slot names; the strip walks them left to right.
+        host.order = settings
+            .modules
+            .order
+            .normalized()
+            .slots
+            .iter()
+            .map(|slot| slot.label())
+            .collect();
 
-    // A palette, unit, order or visibility change alters the drawn frame even
-    // when the numbers are identical, so drop the cached comparison.
-    host.painted_segments.clear();
+        // A palette, unit, order or visibility change alters the drawn frame even
+        // when the numbers are identical, so drop the cached comparison.
+        host.painted_segments.clear();
 
-    let temperature = match settings.appearance.temperature {
-        Temperature::Celsius => TemperatureUnit::Celsius,
-        Temperature::Fahrenheit => TemperatureUnit::Fahrenheit,
-    };
-    host.flyout.set_temperature(temperature);
-    host.dashboard.set_temperature(temperature);
+        let temperature = match settings.appearance.temperature {
+            Temperature::Celsius => TemperatureUnit::Celsius,
+            Temperature::Fahrenheit => TemperatureUnit::Fahrenheit,
+        };
+        host.flyout.set_temperature(temperature);
+        host.dashboard.set_temperature(temperature);
 
-    // A different density changes the strip height, so the surface must be
-    // rebuilt and the window resized on the next tick.
-    let inset = settings.appearance.density.inset();
-    if (inset - host.inset).abs() > f32::EPSILON {
-        host.inset = inset;
-        if let Some(geometry) = taskbar::primary() {
-            host.height = strip_height(geometry.height() as f32, host.scale, inset);
+        // A different density changes the strip height, so the surface must be
+        // rebuilt and the window resized on the next tick.
+        let inset = settings.appearance.density.inset();
+        if (inset - host.inset).abs() > f32::EPSILON {
+            host.inset = inset;
+            if let Some(geometry) = taskbar::primary() {
+                host.height = strip_height(geometry.height() as f32, host.scale, inset);
+            }
+            host.surface = None;
         }
-        host.surface = None;
-    }
 
-    // Wi-Fi details are opt-in: reading the SSID makes Windows ask for location
-    // permission, so the sampler must know before it runs.
-    host.sampler.set_wifi_details(settings.general.wifi_details);
+        // Wi-Fi details are opt-in: reading the SSID makes Windows ask for location
+        // permission, so the sampler must know before it runs.
+        host.sampler.set_wifi_details(settings.general.wifi_details);
 
-    host.sampler.set_interval(Duration::from_millis(
-        settings.general.update_interval_ms as u64,
-    ));
-    host.tick();
+        host.interval_ms = settings.general.update_interval_ms;
+        strip_window::set_refresh_timer(host.hwnd, TIMER_ID, host.interval_ms);
+        host.sampler.set_interval(Duration::from_millis(
+            settings.general.update_interval_ms as u64,
+        ));
+        host.tick();
+    });
 }
 
 /// Destroy and rebuild the strip after Explorer restarts.
@@ -700,9 +697,7 @@ pub fn apply_settings(settings: &Settings, dark: bool) {
 /// `TaskbarCreated` is broadcast to top-level windows only, and a parented
 /// strip is a child, so the app's message window forwards the event here.
 pub fn recreate() {
-    if let Some(host) = host() {
-        host.recreate();
-    }
+    with_host(Host::recreate);
 }
 
 /// Map a strip segment label to the flyout card it focuses.
@@ -718,16 +713,27 @@ fn focus_for_label(label: &str) -> Option<flyout::Focus> {
     }
 }
 
+fn segment_anchor(
+    mut rect: RECT,
+    focus: Option<flyout::Focus>,
+    segments: &[strip::Segment],
+    bounds: &[(f32, f32)],
+) -> RECT {
+    if let Some((left, width)) = segments
+        .iter()
+        .zip(bounds)
+        .find_map(|(s, b)| (focus.is_some() && focus_for_label(s.label) == focus).then_some(*b))
+    {
+        rect.left += left.round() as i32;
+        rect.right = rect.left + width.round() as i32;
+    }
+    rect
+}
+
 /// Strip height for a taskbar of `taskbar_height`, leaving `inset` on each
 /// vertical edge. Never collapses below one readable line.
 fn strip_height(taskbar_height: f32, scale: f32, inset: f32) -> f32 {
     (taskbar_height - inset * scale).max(14.0)
-}
-
-/// The message window that owns the tray icon, if it exists yet.
-fn message_window() -> Option<HWND> {
-    // SAFETY: plain window lookup by class name; no pointers escape.
-    unsafe { FindWindowW(w!("StatLineMessageWindow"), None) }.ok()
 }
 
 /// One-line summary for the tray tooltip, e.g.
@@ -785,41 +791,20 @@ fn create_window(height: f32) -> windows::core::Result<(HWND, bool)> {
     Ok((hwnd, parented))
 }
 
-pub(crate) fn host() -> Option<&'static mut Host> {
-    let pointer = HOST.load(Ordering::Acquire);
-    if pointer.is_null() {
-        None
-    } else {
-        // SAFETY: the pointer is set once from a boxed host and cleared in its
-        // `Drop`; every call here runs on the UI thread that owns it.
-        Some(unsafe { &mut *pointer })
-    }
-}
-
 /// Window procedure for the strip.
-pub unsafe extern "system" fn strip_proc(
-    hwnd: HWND,
-    msg: u32,
-    wparam: WPARAM,
-    lparam: LPARAM,
-) -> LRESULT {
+pub extern "system" fn strip_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
     use windows::Win32::UI::WindowsAndMessaging::{
-        DefWindowProcW, KillTimer, MA_NOACTIVATE, SetTimer, WM_CREATE, WM_DESTROY, WM_LBUTTONUP,
-        WM_MOUSEACTIVATE, WM_MOUSEMOVE, WM_RBUTTONUP, WM_TIMER,
+        MA_NOACTIVATE, WM_CREATE, WM_DESTROY, WM_LBUTTONUP, WM_MOUSEACTIVATE, WM_MOUSEMOVE,
+        WM_RBUTTONUP, WM_TIMER,
     };
 
     match msg {
         WM_CREATE => {
-            // SAFETY: no pointers; one timer drives the refresh cadence.
-            unsafe {
-                SetTimer(Some(hwnd), TIMER_ID, 1000, None);
-            }
+            strip_window::set_refresh_timer(hwnd, TIMER_ID, 1000);
             LRESULT(0)
         }
         WM_TIMER => {
-            if let Some(host) = host() {
-                host.tick();
-            }
+            with_host(Host::tick);
             LRESULT(0)
         }
         WM_MOUSEACTIVATE => {
@@ -828,58 +813,49 @@ pub unsafe extern "system" fn strip_proc(
         }
         WM_MOUSEMOVE => {
             let x = (lparam.0 & 0xFFFF) as i16 as f32;
-            if let Some(host) = host() {
+            with_host(|host| {
                 if !host.tracking_leave {
-                    host.tracking_leave = true;
-                    let mut track = TRACKMOUSEEVENT {
-                        cbSize: std::mem::size_of::<TRACKMOUSEEVENT>() as u32,
-                        dwFlags: TME_LEAVE,
-                        hwndTrack: hwnd,
-                        dwHoverTime: 0,
-                    };
-                    // SAFETY: valid descriptor; asks for one WM_MOUSELEAVE.
-                    unsafe {
-                        let _ = TrackMouseEvent(&mut track);
-                    }
+                    host.tracking_leave = strip_window::track_leave(hwnd);
                 }
                 host.set_hover(x);
-            }
+            });
             LRESULT(0)
         }
         WM_MOUSELEAVE => {
-            if let Some(host) = host() {
+            with_host(|host| {
                 host.tracking_leave = false;
                 host.clear_hover();
-            }
+            });
             LRESULT(0)
         }
         WM_LBUTTONUP => {
             log::debug!("strip left click");
             let x = (lparam.0 & 0xFFFF) as i16 as f32;
-            if let Some(host) = host() {
-                if host.flyout.is_open() {
+            with_host(|host| {
+                // Hit-test what is actually on screen, even if a newer
+                // snapshot has added or removed a module since the last paint.
+                let focus = render::hit_test(&host.segment_rects, x)
+                    .and_then(|i| host.painted_segments.get(i))
+                    .and_then(|segment| focus_for_label(segment.label));
+                if host.flyout.is_open() && host.flyout.focus() == focus {
                     host.flyout.close();
                 } else {
-                    let anchor = strip_window::window_rect(hwnd);
-                    let snapshot = host.sampler.snapshot();
-                    // Which segment was clicked decides what the panel focuses.
-                    let segments = strip::segments_ordered(
-                        &snapshot,
-                        host.units,
-                        host.modules,
-                        Some(&host.order),
+                    let anchor = segment_anchor(
+                        strip_window::window_rect(hwnd),
+                        focus,
+                        &host.painted_segments,
+                        &host.segment_rects,
                     );
-                    let focus = render::hit_test(&host.segment_rects, x)
-                        .and_then(|index| segments.get(index))
-                        .and_then(|segment| focus_for_label(segment.label));
+                    let snapshot = host.sampler.snapshot();
                     host.flyout
                         .open(&mut host.renderer, &snapshot, anchor, focus);
                 }
-            }
+                host.sync_details();
+            });
             LRESULT(0)
         }
         WM_RBUTTONUP => {
-            let state = host().map(|host| host.menu_state()).unwrap_or_default();
+            let state = with_host(|host| host.menu_state()).unwrap_or_default();
             if let Err(error) = menus::show_tray_menu(hwnd, state) {
                 log::warn!("strip context menu failed: {error}");
             }
@@ -888,25 +864,14 @@ pub unsafe extern "system" fn strip_proc(
         WM_COMMAND => {
             // The menu was created for this window; forward the action to the
             // app window that owns the command handlers.
-            // SAFETY: plain window lookup and a posted message.
-            unsafe {
-                if let Ok(app) = FindWindowW(w!("StatLineMessageWindow"), None) {
-                    let _ = PostMessageW(Some(app), WM_COMMAND, wparam, LPARAM(0));
-                }
-            }
+            with_host(|host| window::post_menu_command(host.message, wparam));
             LRESULT(0)
         }
         WM_DESTROY => {
-            // SAFETY: the timer belongs to this window.
-            unsafe {
-                let _ = KillTimer(Some(hwnd), TIMER_ID);
-            }
+            strip_window::clear_refresh_timer(hwnd, TIMER_ID);
             LRESULT(0)
         }
-        _ => {
-            // SAFETY: forwarding the exact arguments received by the procedure.
-            unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) }
-        }
+        _ => window::default_proc(hwnd, msg, wparam, lparam),
     }
 }
 

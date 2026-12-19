@@ -1,6 +1,6 @@
 # Status
 
-**Milestone:** M3 complete (tier 1) · M4 complete · M5/M6 in progress ·
+**Milestone:** M3 complete (tier 1) · M4 complete · M5/M6/M8 in progress
 **Updated:** 2026-12-19
 
 ## Where it stands
@@ -12,7 +12,7 @@ only runs while one of those surfaces is open.
 
 ```
 strip hosted by Shell_TrayWnd (tier 1)
-strip 237x42 at (1348,1028) presented=true tier=child
+strip 268x42 at (1354,1028) presented=true tier=child
 detail sampling on
 ```
 
@@ -33,19 +33,22 @@ detail sampling on
   CPU process table, Memory with commit/cache and top memory apps, Disk with volumes,
   Network with adapters — plus System and Battery. Charts use the accent and turn
   warning yellow / critical red as a value approaches its limit. It is created at its
-  final anchored rect and re-anchors upward when the process table arrives. With Mica
-  on, the panel is lightly translucent.
+  final anchored rect and follows the clicked segment within the monitor work area.
+  Clicking a different segment switches the panel. The layered panel has transparent
+  rounded corners, a subtle border and optional tint with opaque inner cards.
 - **Companion**: framed resizable window with a left nav (Dashboard, CPU, Memory, GPU,
   Disk, Network, Battery, System, Settings, About). Module pages show a labelled
   per-core grid (percentage and clock) plus 1/5/15-minute averages and processes;
   memory cache and top memory apps; per-volume and per-adapter rows. `Ctrl+Tab` cycles
   pages, `Ctrl+1..9` jumps, `Ctrl+S` opens settings. Its position and size are
   remembered in `window.json` and restored only when still on a monitor. Optional Mica
-  DWM backdrop on the framed windows. The shell has a LIVE chip, an accent rule under
-  page titles, outlined cards and an accent marker on the active nav item.
+  DWM backdrop on the framed windows with opaque fallback. Dashboard cards open
+  the matching pages. The shared process table marks the sorted column, shows
+  the CPU averaging interval and uses an ellipsis for long display names.
 - **Settings**: a framed window from the tray menu, the strip menu, or the companion nav,
   with theme, accent presets, sampler interval, byte units, Mica, strip placement,
-  start-with-Windows and per-module strip visibility. Mica shows a GPU/battery caution.
+  start-with-Windows and per-module strip visibility. Wi-Fi and strip order each
+  update their own row. Mica and settings errors use a fixed-height footer.
   Changes apply live and are saved atomically to `%APPDATA%\StatLine\settings.json`;
   unknown keys are ignored.
 - **Packaging**: portable zip script (exe, README, changelog, privacy/access docs,
@@ -118,7 +121,7 @@ detail sampling on
    handles 338–342, WS 25.9–33.1 MB) and `--bench 120` are recorded in
    `docs/ops/perf-log.md`, `cargo deny check` is green, and both the portable zip and the
    MSIX build. Signing and the final Store identity are human steps.
-4. **Polish**: empty states, multi-monitor, per-pixel blur behind the flyout (needs a
+4. **Polish**: physical multi-monitor testing, per-pixel blur behind the flyout (needs a
    composition swapchain). `--safe-mode` and `--reset-settings` exist as diagnostics.
    Verified: a native `tooltips_class32` will not pop for a stacked/child layered window
    of `explorer.exe`, even with `TTF_TRACK` + `TTM_TRACKACTIVATE`, so the strip has no
@@ -127,6 +130,11 @@ detail sampling on
    hides the strip itself.
 
 ## Measured
+
+On 2026-12-19, live checks at 125% covered strip alignment, switching between
+CPU and Memory, card navigation, Escape and Mica on and off. The release sampler
+averaged 1.432 ms of CPU per tick over 120 samples, with 17.8 MB working set.
+The figures below are historical whole-app measurements.
 
 | Mode | WS | Private | Handles |
 |---|---|---|---|

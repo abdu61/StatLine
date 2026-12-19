@@ -18,6 +18,8 @@ pub struct Palette {
     pub critical: Color,
     /// Panel background for flyout and dashboard.
     pub surface: Color,
+    /// Independent of the window backdrop, including in Mica mode.
+    pub card: Color,
     pub surface_border: Color,
     pub hover: Color,
     pub meter_track: Color,
@@ -29,12 +31,13 @@ impl Palette {
             is_dark: true,
             strip_background: Color::transparent(),
             text_primary: Color::rgb(0xF5, 0xF5, 0xF5),
-            text_muted: Color::rgb(0xA8, 0xA8, 0xA8),
-            accent,
+            text_muted: Color::rgb(0xB2, 0xBB, 0xC8),
+            accent: readable_accent(accent, true),
             warning: Color::rgb(0xFF, 0xC4, 0x3D),
             critical: Color::rgb(0xFF, 0x6B, 0x6B),
-            surface: Color::rgb(0x20, 0x20, 0x20),
-            surface_border: Color::rgba(0xFF, 0xFF, 0xFF, 0x1F),
+            surface: Color::rgb(0x17, 0x1A, 0x20),
+            card: Color::rgb(0x23, 0x28, 0x30),
+            surface_border: Color::rgba(0xFF, 0xFF, 0xFF, 0x19),
             hover: Color::rgba(0xFF, 0xFF, 0xFF, 0x14),
             meter_track: Color::rgba(0xFF, 0xFF, 0xFF, 0x2E),
         }
@@ -45,11 +48,12 @@ impl Palette {
             is_dark: false,
             strip_background: Color::transparent(),
             text_primary: Color::rgb(0x1A, 0x1A, 0x1A),
-            text_muted: Color::rgb(0x5C, 0x5C, 0x5C),
-            accent,
+            text_muted: Color::rgb(0x52, 0x5C, 0x6B),
+            accent: readable_accent(accent, false),
             warning: Color::rgb(0xB8, 0x6E, 0x00),
             critical: Color::rgb(0xC4, 0x2B, 0x1C),
-            surface: Color::rgb(0xF3, 0xF3, 0xF3),
+            surface: Color::rgb(0xF1, 0xF4, 0xF8),
+            card: Color::rgb(0xFF, 0xFF, 0xFF),
             surface_border: Color::rgba(0x00, 0x00, 0x00, 0x1F),
             hover: Color::rgba(0x00, 0x00, 0x00, 0x0F),
             meter_track: Color::rgba(0x00, 0x00, 0x00, 0x24),
@@ -78,6 +82,23 @@ impl Palette {
     pub fn accent_for(&self, opacity: f32) -> Color {
         self.accent.scaled_alpha(opacity)
     }
+}
+
+// A Windows accent picked for a dark taskbar can disappear on white cards.
+fn readable_accent(mut color: Color, dark: bool) -> Color {
+    let toward = if dark {
+        Color::rgb(255, 255, 255)
+    } else {
+        Color::rgb(0, 0, 0)
+    };
+    for _ in 0..10 {
+        let luminance = color.luminance();
+        if (dark && luminance >= 0.36) || (!dark && luminance <= 0.14) {
+            break;
+        }
+        color = color.mix(toward, 0.12);
+    }
+    color
 }
 
 /// Type scale, in DIPs.
@@ -122,9 +143,9 @@ pub mod space {
 
 /// Corner radii, in DIPs.
 pub mod radius {
-    pub const HOVER: f32 = 4.0;
-    pub const CARD: f32 = 8.0;
-    pub const PANEL: f32 = 12.0;
+    pub const HOVER: f32 = 7.0;
+    pub const CARD: f32 = 11.0;
+    pub const PANEL: f32 = 16.0;
 }
 
 #[cfg(test)]

@@ -1,9 +1,9 @@
 # Spec — companion window
 
-One framed window, 880 × 680 dip, resizable. The renderer fills the client area.
+One framed window, 880 × 640 DIP client area, resizable. The renderer fills the client area.
 
-The nav carries a LIVE chip, the page title sits above a short accent rule, cards are
-outlined, and the active nav item gets an accent marker.
+The nav carries a pulse mark, line icons and keyboard hints. The page title shares a
+line with uptime and process count. The active nav item gets a tinted highlight.
 
 ```
 ┌────────────┬───────────────────────────────────────────────┐
@@ -15,7 +15,7 @@ outlined, and the active nav item gets an accent marker.
 │  GPU       │  │ GPU  8%         │ │ Disk 4%         │      │
 │  Disk      │  └─────────────────┘ └─────────────────┘      │
 │  Network   │  ... Battery, System cards                     │
-│  Battery   │  Top processes (two columns)                   │
+│  Battery   │  Top processes    Threads   CPU   GPU   Memory  │
 │  System    │                                                │
 │  Settings  │                                                │
 └────────────┴───────────────────────────────────────────────┘
@@ -23,12 +23,13 @@ outlined, and the active nav item gets an accent marker.
 
 ## Navigation
 
-The left column is a fixed 168 dip nav. Items: Dashboard, CPU, Memory, GPU, Disk,
+The left column is a fixed 170 DIP nav. Items: Dashboard, CPU, Memory, GPU, Disk,
 Network, Battery, System, Settings. Clicking an item switches the page; Settings opens
-the separate settings window. The selected item gets a 4 dip rounded background and the
+the separate settings window. The selected item gets a rounded background and the
 accent colour.
 
-- **Dashboard** — all module cards in a two-column grid, then the top-process table.
+- **Dashboard** — clickable module cards in two columns, then one ranked process
+  table. An unpaired card spans the grid. The table fits up to 12 rows.
 - **CPU** — CPU card with a 60 s chart, per-core bars, frequency, then Battery and
   System cards and the CPU process table.
 - **Memory** — memory card (used/total, commit), cached row, top processes by working
@@ -49,10 +50,11 @@ the flyout and companion never disagree.
 - DWM rounded corners and system border; immersive dark mode follows the theme.
 - Optional **Mica window effect** (`appearance.mica`): `DWMWA_SYSTEMBACKDROP_TYPE = 2`
   on the framed companion and settings windows. The layered flyout cannot host a DWM
-  backdrop; it keeps its opaque panel (true per-pixel blur needs a composition
-  swapchain and is out of scope for v1).
-- Cards: 8 dip radius, 16 dip gutters, 24 dip page padding.
-- No scrollbars; the design height fits the default content. Resizing smaller clips.
+  backdrop and uses a light tint when transparency is enabled. Framed windows
+  revert to opaque clients when Windows disables transparency or DWM setup fails.
+- Cards use an 11 DIP radius, 10 DIP gutters and 22 DIP page padding.
+- Fit both client dimensions and expand cards to fill available width. Dense
+  CPU layouts use compact meters. Long descriptions end with an ellipsis.
 
 ## Interaction & keyboard
 

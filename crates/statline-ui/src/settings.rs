@@ -3,7 +3,8 @@
 //! The window is a normal framed window (opaque, not layered), so its content
 //! is rendered into a DIB and blitted, exactly like the companion.
 
-use statline_render::{Align, Palette, Surface, TextEngine, TextStyle};
+use crate::panel::Panel;
+use statline_render::{Align, Color, Palette, Surface, TextEngine};
 
 /// One editable setting.
 #[derive(Debug, Clone, PartialEq)]
@@ -21,50 +22,38 @@ pub struct Model {
     pub footer: String,
 }
 
-const WIDTH: f32 = 460.0;
-const HEADER: f32 = 76.0;
-const ROW_HEIGHT: f32 = 48.0;
-const FOOTER: f32 = 44.0;
+const WIDTH: f32 = 520.0;
+const HEADER: f32 = 65.0;
+const ROW_HEIGHT: f32 = 31.0;
+const FOOTER: f32 = 50.0;
+const GAP: f32 = 10.0;
+const GROUPS: [usize; 3] = [0, 8, 11];
 
-fn title_style(scale: f32) -> TextStyle {
-    TextStyle::new(16.0 * scale, true, Align::Left)
+fn row_top(index: usize) -> f32 {
+    HEADER
+        + index as f32 * ROW_HEIGHT
+        + GROUPS[1..].iter().filter(|&&first| index >= first).count() as f32 * GAP
 }
 
-fn subtitle_style(scale: f32) -> TextStyle {
-    TextStyle::new(9.5 * scale, false, Align::Left)
-}
-
-fn label_style(scale: f32) -> TextStyle {
-    TextStyle::new(11.0 * scale, true, Align::Left)
-}
-
-fn value_style(scale: f32) -> TextStyle {
-    TextStyle::new(11.0 * scale, false, Align::Right)
-}
-
-/// Window width in physical pixels.
 pub fn width(scale: f32) -> f32 {
     WIDTH * scale
 }
 
-/// Window height in physical pixels.
+/// Reserve a second footer line so a warning never moves the clicked row.
 pub fn height(model: &Model, scale: f32) -> f32 {
-    let warning = if model.warning.is_some() { 24.0 } else { 0.0 };
-    (HEADER + model.rows.len() as f32 * ROW_HEIGHT + warning + FOOTER) * scale
+    let bottom = if model.rows.is_empty() {
+        HEADER
+    } else {
+        row_top(model.rows.len() - 1) + ROW_HEIGHT
+    };
+    (bottom + FOOTER) * scale
 }
 
-/// Row under a client-space y coordinate, if any.
 pub fn row_at(model: &Model, y: f32, scale: f32) -> Option<usize> {
-    let top = HEADER * scale;
-    let row_height = ROW_HEIGHT * scale;
-    if y < top {
-        return None;
-    }
-    let index = ((y - top) / row_height) as usize;
-    (index < model.rows.len()).then_some(index)
+    (0..model.rows.len())
+        .find(|&i| y >= row_top(i) * scale && y < (row_top(i) + ROW_HEIGHT) * scale)
 }
 
-/// Draw the window. Returns its size in physical pixels.
 pub fn render(
     surface: &mut Surface,
     text: &mut TextEngine,
@@ -72,91 +61,133 @@ pub fn render(
     model: &Model,
     scale: f32,
 ) -> (f32, f32) {
-    let width = width(scale);
-    let height = height(model, scale);
-    let pad = 24.0 * scale;
-
-    surface.begin(palette.surface);
-
-    let _ = text.draw(
+    let p = palette;
+    let w = surface.width() as f32 / scale;
+    let h = height(model, 1.0);
+    surface.begin(p.surface);
+    let mut ui = Panel {
         surface,
+        text,
+        palette,
+        scale,
+    };
+    ui.label(
         "Settings",
-        (pad, pad * 0.8, width - pad * 2.0, 24.0 * scale),
-        title_style(scale),
-        palette.text_primary,
+        (22.0, 9.0, w - 44.0),
+        21.0,
+        true,
+        Align::Left,
+        p.text_primary,
     );
-    let _ = text.draw(
-        surface,
-        "Changes apply immediately and are saved to settings.json",
-        (
-            pad,
-            pad * 0.8 + 24.0 * scale,
-            width - pad * 2.0,
-            14.0 * scale,
-        ),
-        subtitle_style(scale),
-        palette.text_muted,
+    ui.label(
+        "Changes apply immediately and save automatically.",
+        (23.0, 38.0, w - 46.0),
+        12.0,
+        false,
+        Align::Left,
+        p.text_muted,
     );
-
-    let mut y = HEADER * scale;
-    for (index, row) in model.rows.iter().enumerate() {
-        if index > 0 {
-            surface.fill_rect(pad, y, width - pad * 2.0, 1.0, palette.surface_border);
+    for (group, &start) in GROUPS.iter().enumerate() {
+        if start >= model.rows.len() {
+            break;
         }
-
-        let _ = text.draw(
-            surface,
+        let end = GROUPS
+            .get(group + 1)
+            .copied()
+            .unwrap_or(model.rows.len())
+            .min(model.rows.len());
+        ui.card((
+            16.0,
+            row_top(start),
+            w - 32.0,
+            (end - start) as f32 * ROW_HEIGHT,
+        ));
+    }
+    for (i, row) in model.rows.iter().enumerate() {
+        let top = row_top(i);
+        if !GROUPS.contains(&i) {
+            ui.rule(30.0, top, w - 60.0);
+        }
+        ui.label(
             row.label,
-            (
-                pad,
-                y + 16.0 * scale,
-                width - pad * 2.0 - 160.0 * scale,
-                16.0 * scale,
-            ),
-            label_style(scale),
-            palette.text_primary,
+            (31.0, top + 6.0, 162.0),
+            13.0,
+            false,
+            Align::Left,
+            p.text_primary,
         );
-        let _ = text.draw(
-            surface,
-            &row.value,
-            (
-                width - pad - 150.0 * scale,
-                y + 16.0 * scale,
-                150.0 * scale,
-                16.0 * scale,
-            ),
-            value_style(scale),
-            palette.accent,
-        );
-
-        y += ROW_HEIGHT * scale;
+        if matches!(row.value.as_str(), "On" | "Off") {
+            let on = row.value == "On";
+            ui.label(
+                &row.value,
+                (w - 130.0, top + 7.0, 56.0),
+                12.0,
+                false,
+                Align::Right,
+                p.text_muted,
+            );
+            ui.fill(
+                (w - 63.0, top + 7.5, 32.0, 16.0),
+                8.0,
+                if on { p.accent } else { p.meter_track },
+            );
+            let knob = if on && p.is_dark {
+                Color::rgb(16, 30, 46)
+            } else if on {
+                Color::rgb(255, 255, 255)
+            } else {
+                p.text_muted
+            };
+            ui.fill(
+                (
+                    w - 60.0 + if on { 16.0 } else { 0.0 },
+                    top + 10.5,
+                    10.0,
+                    10.0,
+                ),
+                5.0,
+                knob,
+            );
+        } else {
+            ui.label(
+                &row.value,
+                (194.0, top + 7.0, w - 244.0),
+                12.0,
+                true,
+                Align::Right,
+                p.accent,
+            );
+            ui.line(
+                &[
+                    (w - 38.0, top + 12.0),
+                    (w - 34.0, top + 15.5),
+                    (w - 38.0, top + 19.0),
+                ],
+                1.4,
+                p.text_muted,
+            );
+        }
     }
-
     if let Some(warning) = model.warning.as_ref() {
-        let _ = text.draw(
-            surface,
+        ui.label(
             warning,
-            (pad, y + 4.0 * scale, width - pad * 2.0, 14.0 * scale),
-            subtitle_style(scale),
-            palette.warning,
+            (22.0, h - 44.0, w - 44.0),
+            12.0,
+            false,
+            Align::Left,
+            p.warning,
         );
     }
-
-    let _ = text.draw(
-        surface,
+    ui.label(
         &model.footer,
-        (
-            pad,
-            height - FOOTER * scale + 8.0 * scale,
-            width - pad * 2.0,
-            14.0 * scale,
-        ),
-        subtitle_style(scale),
-        palette.text_muted,
+        (22.0, h - 25.0, w - 44.0),
+        11.5,
+        false,
+        Align::Left,
+        p.text_muted,
     );
-
     surface.end();
-    (width, height)
+    (w * scale, h * scale)
 }
 
 #[cfg(test)]
@@ -206,29 +237,15 @@ mod tests {
     }
 
     #[test]
-    fn warning_adds_height() {
-        let mut with_warning = model(2);
-        with_warning.warning = Some(String::from("Mica can cost battery"));
-        assert!(height(&with_warning, 1.0) > height(&model(2), 1.0));
-    }
-
-    /// The warning is drawn on one line in a fixed-height box, so a string that
-    /// is too long is silently clipped. Keep it short enough for the 460 px
-    /// panel at the smallest scale the app supports.
-    #[test]
-    fn warnings_fit_on_one_line() {
-        // Measured allowance: roughly 62 characters of the muted 9 px face in
-        // the 412 px content width at 100 % scaling.
-        const MAX_CHARS: usize = 78;
-        for text in [
-            "Windows will ask for location permission before it reveals the network name.",
-            "Mica blurs the desktop through DWM; it can cost GPU power and battery.",
-        ] {
-            assert!(
-                text.chars().count() <= MAX_CHARS,
-                "warning is {} chars, over the {MAX_CHARS} that fit: {text}",
-                text.chars().count()
-            );
+    fn warning_preserves_layout_and_gaps_do_not_toggle_settings() {
+        let mut m = model(16);
+        let base = height(&m, 1.0);
+        m.warning = Some(String::from("Mica can affect battery life"));
+        assert_eq!(height(&m, 1.0), base);
+        for i in 0..16 {
+            assert_eq!(row_at(&m, (row_top(i) + 12.0) * 1.25, 1.25), Some(i));
         }
+        assert_eq!(row_at(&m, row_top(8) - 3.0, 1.0), None);
+        assert_eq!(row_at(&m, row_top(11) - 3.0, 1.0), None);
     }
 }

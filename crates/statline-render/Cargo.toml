@@ -9,5 +9,6 @@ description = "Direct2D rendering, design tokens and widget primitives for StatL
 [dependencies]
 statline-core.workspace = true
 windows.workspace = true
+windows-numerics = "0.3"
 log.workspace = true
 thiserror.workspace = true

@@ -11,8 +11,10 @@ The place to configure and to explore, in one window.
 - [x] Window shell: DWM rounded corners, native resize, dark frame
 - [x] Left navigation: Dashboard / CPU / Memory / GPU / Disk / Network / Battery /
       System / Settings, with a page per module
-- [x] Overview: live cards with sparklines
-- [x] Overview: top-process table (8 rows, two columns, CPU + working set)
+- [x] Clickable cards, CPU/memory/GPU/disk charts and a full-width final unpaired card
+- [x] Single ranked table with threads, CPU, GPU and private working set, up to 12 rows
+- [x] Optional native Mica, opaque fallback and live theme changes
+- [x] Grouped settings, stable row positions, tested row actions and save failure feedback
 - [x] Module pages: CPU cores/processes, memory cache/top apps, disk volumes, network
       adapters, GPU/battery/system detail
 - [x] Settings window: theme, interval, units, Mica, strip placement, autostart; changes

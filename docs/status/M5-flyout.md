@@ -8,12 +8,14 @@ One glance gives the whole picture, without opening a window.
 
 ## Checklist
 
-- [x] Layered popup window, 12 dip radius, drawn shadow, anchored above the strip
+- [x] Layered popup with 16 DIP alpha corners and an outline anchored above the clicked segment
+- [x] Switch directly between segments, close on the selected segment
+- [x] 360 × up to 520 DIP layout with bounded core meters and ranked process columns
 - [x] A segment click shows only that module, plus System and Battery
 - [x] CPU detail: per-core bars, frequency, CPU process table
 - [x] Memory detail: used/total, commit, cache, top memory apps
 - [x] Disk/Network detail: per-volume and per-adapter rows
-- [x] Re-anchors when the process table makes the panel taller; screen-clamped
+- [x] Re-anchors on content changes within the selected monitor's work area
 - [x] Open/close rules: focus loss, Esc, click-outside, strip click again
 - [x] Only samples processes while visible (`set_process_table` gate)
 - [ ] Overview click (strip padding) needs a deliberate hit target; the strip is fully

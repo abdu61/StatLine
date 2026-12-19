@@ -76,3 +76,10 @@ showed 2.083 ms CPU per sample before caching and 1.432 ms over 120 samples
 afterward. Wall p95 remained high. The new local display-name lookup is
 limited to the process query while a detail surface is visible. No new timer,
 background thread or network access was added.
+
+The revised strip keeps its text slots stable as values change and skips
+unchanged frames. In a release build, `time_strip_drawing` averaged 0.875 ms
+of CPU and 1.280 ms of wall time per redraw over 500 updates at 125% scaling.
+This measures layout and drawing into a bitmap. Sampling and presentation by
+Explorer and DWM are separate costs. Whole-app idle CPU remains unverified
+for this build.
