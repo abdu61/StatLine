@@ -9,6 +9,8 @@ The place to configure and to explore, in one window.
 ## Checklist
 
 - [x] Window shell: DWM rounded corners, native resize, dark frame
+- [x] Dashboard opens or raises a single overview from the strip, tray and a
+      second launch. Minimized windows restore and open flyouts close.
 - [x] Left navigation: Dashboard / CPU / Memory / GPU / Disk / Network / Battery /
       System / Settings, with a page per module
 - [x] Clickable cards, CPU/memory/GPU/disk charts and a full-width final unpaired card

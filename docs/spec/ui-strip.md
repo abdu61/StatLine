@@ -64,9 +64,9 @@ Numeric values use tabular figures so digits do not jitter between frames.
   its detail rows (per-core bars, volumes, adapters), plus System and Battery. CPU,
   GPU and Memory show the matching process table. Click another segment to switch.
 - Left click on the strip background → flyout opens with every module.
-- Right click → context menu: Pause / Resume · Placement ▸ Left / Right · Modules ▸ ·
-  Settings · Dashboard · About · Exit.
-- Double click → dashboard.
+- Right click opens the same menu as the tray icon. Dashboard opens or restores
+  the overview. The top-level message window owns both menus, including when
+  Explorer hosts the strip as a child window.
 - Mouse wheel over the strip → adjust sampling interval? **No.** Accidental scrolling
   while using the taskbar must not change behaviour.
 

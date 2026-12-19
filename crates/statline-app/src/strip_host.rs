@@ -18,7 +18,6 @@ use statline_win::{HWND, LPARAM, LRESULT, WPARAM, menus, strip_window, taskbar, 
 use std::cell::RefCell;
 use std::time::Duration;
 use windows::Win32::Foundation::RECT;
-use windows::Win32::UI::WindowsAndMessaging::WM_COMMAND;
 
 thread_local! {
     static HOST: RefCell<Option<Host>> = const { RefCell::new(None) };
@@ -532,15 +531,15 @@ pub fn toggle_paused() -> Option<bool> {
     })
 }
 
-/// Open or close the companion window.
-pub fn toggle_dashboard() -> Option<bool> {
+/// Open or raise the companion, including when it is minimized.
+pub fn show_dashboard() {
     with_host(|host| {
+        host.flyout.close();
         let snapshot = host.sampler.snapshot();
         host.dashboard
-            .toggle(&mut host.renderer, &snapshot, host.flyout.history());
+            .show(&mut host.renderer, &snapshot, host.flyout.history());
         host.sync_details();
-        host.dashboard.is_open()
-    })
+    });
 }
 
 /// Switch the companion page (or open Settings) from its left nav.
@@ -855,16 +854,13 @@ pub extern "system" fn strip_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
             LRESULT(0)
         }
         WM_RBUTTONUP => {
-            let state = with_host(|host| host.menu_state()).unwrap_or_default();
-            if let Err(error) = menus::show_tray_menu(hwnd, state) {
-                log::warn!("strip context menu failed: {error}");
+            // Do not hold the host borrow through TrackPopupMenu. Explorer
+            // owns the parent of the strip, so use our own top-level owner.
+            if let Some((owner, state)) = with_host(|host| (host.message, host.menu_state())) {
+                if let Err(error) = menus::show_tray_menu(owner, state) {
+                    log::warn!("strip context menu failed: {error}");
+                }
             }
-            LRESULT(0)
-        }
-        WM_COMMAND => {
-            // The menu was created for this window; forward the action to the
-            // app window that owns the command handlers.
-            with_host(|host| window::post_menu_command(host.message, wparam));
             LRESULT(0)
         }
         WM_DESTROY => {

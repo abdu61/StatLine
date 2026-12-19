@@ -165,14 +165,18 @@ impl Dashboard {
         with_companion(|window| window.canvas.apply_style(self.palette, mica));
     }
 
-    pub fn toggle(
+    pub fn show(
         &mut self,
         renderer: &mut Renderer,
         snapshot: &Snapshot,
         history: &flyout::History,
     ) {
-        if self.is_open() {
-            self.close();
+        self.page = Page::Dashboard;
+        if let Some(hwnd) = with_companion(|window| window.canvas.hwnd) {
+            self.refresh(renderer, snapshot, history);
+            // Win32 can synchronously send a paint event during restoration.
+            // Release the companion borrow first.
+            window::show_frame(hwnd);
         } else if let Err(error) = self.open(renderer, snapshot, history) {
             log::error!("could not open companion: {error}");
         }

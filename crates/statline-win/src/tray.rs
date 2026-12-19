@@ -34,11 +34,16 @@ pub enum TrayEvent {
 }
 
 impl TrayEvent {
-    /// Decode a version-4 callback `lParam`.
+    /// Explorer puts the icon ID in the high word for version 4. The
+    /// legacy fallback delivers a bare mouse message instead.
     pub fn from_callback(lparam: LPARAM) -> Option<Self> {
-        match lparam.0 as u32 {
-            WM_LBUTTONUP | NIN_SELECT | NIN_KEYSELECT => Some(Self::Activate),
-            WM_RBUTTONUP | WM_CONTEXTMENU => Some(Self::ContextMenu),
+        let packed = lparam.0 as u32;
+        match packed & 0xffff {
+            NIN_SELECT | NIN_KEYSELECT => Some(Self::Activate),
+            WM_CONTEXTMENU => Some(Self::ContextMenu),
+            // Version 4 also sends raw button events before the action.
+            WM_LBUTTONUP if packed >> 16 == 0 => Some(Self::Activate),
+            WM_RBUTTONUP if packed >> 16 == 0 => Some(Self::ContextMenu),
             _ => None,
         }
     }
@@ -172,6 +177,17 @@ mod tests {
             Some(TrayEvent::ContextMenu)
         );
         assert_eq!(TrayEvent::from_callback(LPARAM(0x1234)), None);
+    }
+
+    #[test]
+    fn packed_icon_events_use_the_low_word_and_fire_once() {
+        let event = |code| TrayEvent::from_callback(LPARAM(((1u32 << 16) | code) as isize));
+        assert_eq!(event(WM_LBUTTONUP), None);
+        assert_eq!(event(NIN_SELECT), Some(TrayEvent::Activate));
+        assert_eq!(event(NIN_KEYSELECT), Some(TrayEvent::Activate));
+        assert_eq!(event(WM_RBUTTONUP), None);
+        assert_eq!(event(WM_CONTEXTMENU), Some(TrayEvent::ContextMenu));
+        assert_eq!(event(0x1234), None);
     }
 
     #[test]

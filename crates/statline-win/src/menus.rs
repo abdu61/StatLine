@@ -3,7 +3,8 @@
 use windows::Win32::Foundation::{HWND, LPARAM, POINT, WPARAM};
 use windows::Win32::UI::WindowsAndMessaging::{
     AppendMenuW, CreatePopupMenu, DestroyMenu, GetCursorPos, MF_CHECKED, MF_SEPARATOR, MF_STRING,
-    PostMessageW, SetForegroundWindow, TPM_RIGHTBUTTON, TrackPopupMenu, WM_NULL,
+    PostMessageW, SetForegroundWindow, TPM_NONOTIFY, TPM_RETURNCMD, TPM_RIGHTBUTTON,
+    TrackPopupMenu, WM_NULL,
 };
 use windows::core::{PCWSTR, Result, w};
 
@@ -29,9 +30,8 @@ pub struct MenuState {
     pub strip_visible: bool,
 }
 
-/// Show the tray context menu at the cursor and return immediately.
-///
-/// The caller receives the selection as `WM_COMMAND` on `hwnd`.
+/// Both entry points use our top-level message window. Queue the selected
+/// action once, after the menu's nested message loop has unwound.
 pub fn show_tray_menu(hwnd: HWND, state: MenuState) -> Result<()> {
     let pause_label = if state.paused {
         w!("Resume monitoring")
@@ -52,6 +52,8 @@ pub fn show_tray_menu(hwnd: HWND, state: MenuState) -> Result<()> {
     // SAFETY: all handles are created and destroyed within this function; the
     // menu is owned by the thread that created it.
     unsafe {
+        let mut cursor = POINT::default();
+        GetCursorPos(&mut cursor)?;
         let menu = CreatePopupMenu()?;
         let _ = AppendMenuW(menu, pause_flags, MENU_PAUSE as usize, pause_label);
         let _ = AppendMenuW(menu, MF_STRING, MENU_TOGGLE_STRIP as usize, strip_label);
@@ -73,14 +75,11 @@ pub fn show_tray_menu(hwnd: HWND, state: MenuState) -> Result<()> {
         let _ = AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null());
         let _ = AppendMenuW(menu, MF_STRING, MENU_EXIT as usize, w!("Exit"));
 
-        let mut cursor = POINT::default();
-        GetCursorPos(&mut cursor)?;
-
         // Required so the menu dismisses correctly when the user clicks away.
         let _ = SetForegroundWindow(hwnd);
-        let shown = TrackPopupMenu(
+        let command = TrackPopupMenu(
             menu,
-            TPM_RIGHTBUTTON,
+            TPM_RIGHTBUTTON | TPM_RETURNCMD | TPM_NONOTIFY,
             cursor.x,
             cursor.y,
             Some(0),
@@ -89,10 +88,9 @@ pub fn show_tray_menu(hwnd: HWND, state: MenuState) -> Result<()> {
         );
         let _ = DestroyMenu(menu);
         let _ = PostMessageW(Some(hwnd), WM_NULL, WPARAM(0), LPARAM(0));
-        if shown.as_bool() {
-            Ok(())
-        } else {
-            Err(windows::core::Error::from_thread())
+        if command.0 != 0 {
+            crate::window::post_menu_command(hwnd, WPARAM(command.0 as usize))?;
         }
+        Ok(())
     }
 }

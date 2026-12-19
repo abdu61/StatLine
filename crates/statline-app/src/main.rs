@@ -139,7 +139,9 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     let Some(_instance) =
         statline_win::single_instance::InstanceGuard::acquire("StatLine.SingleInstance")
     else {
-        info!("another instance is already running; exiting");
+        if let Err(error) = window::request_dashboard(WINDOW_CLASS) {
+            error!("could not show the running dashboard: {error}");
+        }
         return Ok(());
     };
 
@@ -239,7 +241,7 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
                 // Primary click opens the dashboard; the data folder moved to
                 // the context menu because clicking the icon should do the
                 // obvious thing.
-                strip_host::toggle_dashboard();
+                strip_host::show_dashboard();
             }
             Some(tray::TrayEvent::ContextMenu) => {
                 if let Err(err) = menus::show_tray_menu(hwnd, strip_host::menu_state()) {
@@ -266,7 +268,7 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
                 }
             }
             menus::MENU_DASHBOARD => {
-                strip_host::toggle_dashboard();
+                strip_host::show_dashboard();
             }
             menus::MENU_SETTINGS => settings_host::toggle(),
             menus::MENU_ACCESS => show_access_summary(),

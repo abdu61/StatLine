@@ -58,6 +58,9 @@ the flyout and companion never disagree.
 
 ## Interaction & keyboard
 
+- Choosing Dashboard on either context menu, activating the tray icon or
+  starting another copy opens the overview. Restore a minimized window,
+  preserve maximization, close any flyout and reuse the existing frame.
 - Click a nav item to switch pages; Esc closes the window.
 - Settings open from the nav or the tray menu; changes apply live.
 - Closing the window hides it; the app keeps running in the tray.

@@ -26,12 +26,19 @@ pub fn shift_pressed() -> bool {
     unsafe { windows::Win32::UI::Input::KeyboardAndMouse::GetKeyState(0x10) < 0 }
 }
 
-pub fn post_menu_command(hwnd: HWND, command: WPARAM) {
+pub fn post_menu_command(hwnd: HWND, command: WPARAM) -> Result<()> {
     use windows::Win32::UI::WindowsAndMessaging::{PostMessageW, WM_COMMAND};
     // SAFETY: this forwards only a menu ID to the app's message window, with no pointers.
-    unsafe {
-        let _ = PostMessageW(Some(hwnd), WM_COMMAND, command, LPARAM(0));
-    }
+    unsafe { PostMessageW(Some(hwnd), WM_COMMAND, command, LPARAM(0)) }
+}
+
+/// A second launch should bring the running monitor into view.
+pub fn request_dashboard(class_name: &str) -> Result<()> {
+    use windows::Win32::UI::WindowsAndMessaging::FindWindowW;
+    let class = to_wide(OsStr::new(class_name));
+    // SAFETY: class is NUL-terminated and live. No title filter is needed.
+    let hwnd = unsafe { FindWindowW(PCWSTR(class.as_ptr()), PCWSTR::null()) }?;
+    post_menu_command(hwnd, WPARAM(crate::menus::MENU_DASHBOARD as usize))
 }
 
 impl MessageWindow {
@@ -184,8 +191,9 @@ use windows::Win32::Graphics::Gdi::{
 };
 use windows::Win32::UI::HiDpi::{AdjustWindowRectExForDpi, GetDpiForWindow};
 use windows::Win32::UI::WindowsAndMessaging::{
-    GetClientRect, IsIconic, IsZoomed, MINMAXINFO, SW_SHOWNORMAL, SWP_NOACTIVATE, SWP_NOZORDER,
-    SetWindowPos, ShowWindow, WM_DESTROY, WM_DPICHANGED, WM_DWMCOMPOSITIONCHANGED, WM_ERASEBKGND,
+    GetClientRect, HWND_TOP, IsIconic, IsZoomed, MINMAXINFO, SW_RESTORE, SWP_NOACTIVATE,
+    SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SWP_SHOWWINDOW, SetForegroundWindow, SetWindowPos,
+    ShowWindow, WM_DESTROY, WM_DPICHANGED, WM_DWMCOMPOSITIONCHANGED, WM_ERASEBKGND,
     WM_EXITSIZEMOVE, WM_GETMINMAXINFO, WM_KEYDOWN, WM_LBUTTONUP, WM_PAINT, WM_SIZE,
     WS_OVERLAPPEDWINDOW,
 };
@@ -307,9 +315,26 @@ pub fn create_frame_window<T: FrameHandler>(
 }
 
 pub fn show_frame(hwnd: HWND) {
-    // SAFETY: this shows a fully initialized window owned by this thread.
+    // SAFETY: the initialized frame belongs to this thread. These flags
+    // preserve its position, dimensions and maximized state.
     unsafe {
-        let _ = ShowWindow(hwnd, SW_SHOWNORMAL);
+        if IsIconic(hwnd).as_bool() {
+            let _ = ShowWindow(hwnd, SW_RESTORE);
+        }
+        // An autostart launcher can specify SW_HIDE for the first ShowWindow.
+        // A user-requested frame must still be made visible.
+        if let Err(error) = SetWindowPos(
+            hwnd,
+            Some(HWND_TOP),
+            0,
+            0,
+            0,
+            0,
+            SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW,
+        ) {
+            log::warn!("could not raise frame: {error}");
+        }
+        let _ = SetForegroundWindow(hwnd);
     }
 }
 
