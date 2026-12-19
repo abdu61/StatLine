@@ -11,9 +11,9 @@ use crate::to_wide;
 use std::cell::RefCell;
 
 use windows::Win32::System::Performance::{
-    PDH_FMT_COUNTERVALUE, PDH_FMT_COUNTERVALUE_ITEM_W, PDH_FMT_DOUBLE, PDH_HCOUNTER, PDH_HQUERY,
-    PdhAddEnglishCounterW, PdhCloseQuery, PdhCollectQueryData, PdhGetFormattedCounterArrayW,
-    PdhGetFormattedCounterValue, PdhOpenQueryA,
+    PDH_FMT, PDH_FMT_COUNTERVALUE, PDH_FMT_COUNTERVALUE_ITEM_W, PDH_FMT_DOUBLE, PDH_HCOUNTER,
+    PDH_HQUERY, PdhAddEnglishCounterW, PdhCloseQuery, PdhCollectQueryData,
+    PdhGetFormattedCounterArrayW, PdhGetFormattedCounterValue, PdhOpenQueryA,
 };
 use windows::core::{PCSTR, PCWSTR};
 
@@ -116,7 +116,19 @@ impl PdhCounter {
 
     /// Borrow each valid instance from the reusable array. GPU queries can
     /// contain thousands of idle engines, so avoid allocating their names.
-    pub(super) fn visit(&self, mut row: impl FnMut(&[u16], f64)) -> Option<()> {
+    pub(super) fn visit(&self, row: impl FnMut(&[u16], f64)) -> Option<()> {
+        self.visit_formatted(PDH_FMT_DOUBLE, row)
+    }
+
+    /// Processor performance is relative to nominal frequency. A boosted
+    /// processor can legitimately exceed 100% of nominal.
+    pub(super) fn visit_uncapped(&self, row: impl FnMut(&[u16], f64)) -> Option<()> {
+        // pdh.h defines this modifier, which is absent in windows 0.62.
+        const PDH_FMT_NOCAP100: u32 = 0x8000;
+        self.visit_formatted(PDH_FMT(PDH_FMT_DOUBLE.0 | PDH_FMT_NOCAP100), row)
+    }
+
+    fn visit_formatted(&self, format: PDH_FMT, mut row: impl FnMut(&[u16], f64)) -> Option<()> {
         let mut buffer = self.buffer.try_borrow_mut().ok()?;
         for _ in 0..3 {
             let mut count = 0u32;
@@ -127,13 +139,7 @@ impl PdhCounter {
             // SAFETY: a missing target requests the size. Otherwise the u64
             // buffer is 8-byte aligned and has the advertised byte length.
             let status = unsafe {
-                PdhGetFormattedCounterArrayW(
-                    self.handle,
-                    PDH_FMT_DOUBLE,
-                    &mut size,
-                    &mut count,
-                    target,
-                )
+                PdhGetFormattedCounterArrayW(self.handle, format, &mut size, &mut count, target)
             };
             if status == PDH_MORE_DATA {
                 // An undersized non-null buffer need not return a reliable

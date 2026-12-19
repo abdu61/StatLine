@@ -136,6 +136,15 @@ pub fn format_frequency(mhz: u32) -> String {
     }
 }
 
+/// The system-wide CPU speed needs more precision than the compact core grid.
+pub fn format_cpu_speed(mhz: u32) -> String {
+    if mhz < 1000 {
+        format_frequency(mhz)
+    } else {
+        format!("{:.2} GHz", f64::from(mhz) / 1000.0)
+    }
+}
+
 /// Very compact rate for the taskbar strip: 1_240_000 becomes "1.2M".
 ///
 /// The strip has no room for a unit per value, so the suffix replaces both the
@@ -269,6 +278,9 @@ mod tests {
     fn frequency_switches_to_ghz() {
         assert_eq!(format_frequency(800), "800 MHz");
         assert_eq!(format_frequency(2400), "2.4 GHz");
+        assert_eq!(format_cpu_speed(1996), "2.00 GHz");
+        assert_eq!(format_cpu_speed(3357), "3.36 GHz");
+        assert_eq!(format_cpu_speed(800), "800 MHz");
     }
 
     #[test]

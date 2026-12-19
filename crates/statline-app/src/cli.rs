@@ -1,8 +1,8 @@
 //! Command-line modes: `--help`, `--version`, `--probe`, `--bench`, `--profile`.
 
 use statline_core::units::{
-    UnitSystem, format_bytes, format_frequency, format_percent, format_percent_precise,
-    format_rate, format_temperature,
+    UnitSystem, format_bytes, format_cpu_speed, format_frequency, format_percent,
+    format_percent_precise, format_rate, format_temperature,
 };
 use statline_core::{APP_NAME, VERSION};
 use statline_metrics::Sampler;
@@ -80,7 +80,7 @@ pub fn probe(count: u32, interval: Duration) {
                         format_percent(peak)
                     )
                 };
-                let mhz = cpu.mhz.map(format_frequency).unwrap_or_default();
+                let mhz = cpu.mhz.map(format_cpu_speed).unwrap_or_default();
                 format!(
                     "cpu {:>4} {mhz:>9}  {cores}  avg {} / {} / {}",
                     format_percent(cpu.total_percent),

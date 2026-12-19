@@ -185,3 +185,13 @@ visible at 125% scaling and a one-second interval. It averaged 0.39% of one
 core. Six observations at 30-second intervals showed 41.3–41.4 MiB working
 set, 18.5–19.1 MiB private bytes, 340–342 handles and 7–8 threads. CPU and
 working set exceeded their targets. A longer soak remains outstanding.
+
+## 2026-12-19 · 0.2.1 CPU speed
+
+The Ryzen 7 4700U reported a fixed 2.00 GHz through the power API. Windows
+processor performance feedback sampled above 100% of nominal while active.
+The installed flyout showed 3.80 GHz, 90% boost and 32% utilization. A
+separate live Dashboard sample showed 3.67 GHz, 84% boost and 38% utilization.
+The release timing test reported 193.4% of nominal for the total and
+181.8–199.7% for the eight cores. The PDH call and instance processing took
+249 µs on average over 200 warm calls. The query is disabled on the idle strip.

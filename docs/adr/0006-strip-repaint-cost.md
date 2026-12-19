@@ -90,3 +90,12 @@ under 20 MiB. CPU was similar to the November run. Working set exceeded both
 the 30 MB goal and the 35 MB visible-strip budget. These results were recorded
 while a second process ran the sampler benchmark. See the
 [performance log](../ops/perf-log.md) for the separate readings.
+
+## 2026-12-19 · CPU boost
+
+The CPU speed query is active only while the flyout or Dashboard is open.
+It uses the existing sampler interval, reuses the PDH array and core buffer,
+and drops its rate baseline when closed. Across 200 release iterations on
+the eight-core test machine the extra query averaged 249 µs of wall time.
+The strip-only sampler keeps the existing power information call and avoids
+cloning the returned vector. No timer or background thread was added.

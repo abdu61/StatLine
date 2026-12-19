@@ -1,6 +1,7 @@
 //! CPU counters: total times, per-core times and current clock.
 
 use super::filetime_to_u64;
+use super::pdh::{PdhCounter, PdhQuery};
 use std::mem::size_of;
 use windows::Wdk::System::SystemInformation::{
     NtQuerySystemInformation, SystemProcessorPerformanceInformation,
@@ -92,7 +93,80 @@ pub fn per_core_times() -> Vec<CpuTimes> {
         .collect()
 }
 
-/// Current clock per logical core in MHz, in processor order.
+/// Uncapped processor performance relative to nominal speed. Keep this
+/// rate query on the sampler thread for the lifetime of the detail surface.
+pub struct ProcessorPerformance {
+    query: PdhQuery,
+    counter: PdhCounter,
+    cores: Vec<f64>,
+    primed: bool,
+}
+
+impl ProcessorPerformance {
+    pub fn open() -> Option<Self> {
+        let query = PdhQuery::open()?;
+        let counter = query.add_english(r"\Processor Information(*)\% Processor Performance")?;
+        Some(Self {
+            query,
+            counter,
+            cores: Vec::new(),
+            primed: false,
+        })
+    }
+
+    /// The total includes all processors. Map numeric instances by name
+    /// rather than by enumeration order. Zero means no usable core reading.
+    pub fn sample(&mut self, count: usize, gap: bool) -> Option<(Option<f64>, &[f64])> {
+        let ready = self.primed && !gap;
+        self.primed = self.query.collect();
+        if !self.primed || !ready {
+            return None;
+        }
+        self.cores.resize(count, 0.0);
+        self.cores.fill(0.0);
+        let mut total = None;
+        let mut multiple_nodes = false;
+        self.counter.visit_uncapped(|name, value| {
+            if name.iter().copied().eq("_Total".encode_utf16()) {
+                total = Some(value);
+            } else if let Some((node, index)) = processor_instance(name) {
+                if node != 0 {
+                    multiple_nodes = true;
+                } else if let Some(slot) = self.cores.get_mut(index) {
+                    *slot = value;
+                }
+            }
+        })?;
+        // Processor Information numbers cores within a node. Without a
+        // topology map, keep the power API's core order on NUMA machines.
+        let cores = if multiple_nodes {
+            &[][..]
+        } else {
+            self.cores.as_slice()
+        };
+        Some((total, cores))
+    }
+}
+
+fn processor_instance(name: &[u16]) -> Option<(usize, usize)> {
+    fn number(digits: &[u16]) -> Option<usize> {
+        if digits.is_empty() {
+            return None;
+        }
+        digits.iter().try_fold(0usize, |n, &ch| {
+            let d = ch.checked_sub(u16::from(b'0'))?;
+            if d > 9 {
+                return None;
+            }
+            n.checked_mul(10)?.checked_add(usize::from(d))
+        })
+    }
+    let comma = name.iter().position(|&ch| ch == u16::from(b','))?;
+    Some((number(&name[..comma])?, number(&name[comma + 1..])?))
+}
+
+/// Power-management clock per logical core. Some drivers report a
+/// requested power state here even when hardware boosts above it.
 ///
 /// Returns an empty vector if the power subsystem refuses the query. A zero
 /// entry means the core did not report a clock; callers should hide it.
@@ -187,6 +261,43 @@ pub fn base_mhz() -> Option<u32> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    #[ignore = "manual release timing with hardware counters"]
+    fn time_processor_performance() {
+        let mut query = ProcessorPerformance::open().expect("processor performance");
+        let count = logical_core_count() as usize;
+        assert!(query.sample(count, false).is_none());
+        std::thread::sleep(std::time::Duration::from_millis(1000));
+        println!(
+            "Performance relative to nominal: {:?}",
+            query.sample(count, false)
+        );
+        assert!(query.sample(count, true).is_none());
+        let start = std::time::Instant::now();
+        for _ in 0..200 {
+            std::hint::black_box(query.sample(count, false));
+        }
+        println!("Mean clock query time: {:?}", start.elapsed() / 200);
+    }
+
+    #[test]
+    fn processor_instance_uses_node_and_index_and_skips_totals() {
+        let parse = |s: &str| processor_instance(&s.encode_utf16().collect::<Vec<_>>());
+        assert_eq!(parse("0,10"), Some((0, 10)));
+        assert_eq!(parse("2,1"), Some((2, 1)));
+        for name in [
+            "_Total",
+            "0,_Total",
+            "0,",
+            ",2",
+            "0,0,1",
+            "-1,0",
+            "0,999999999999999999999",
+        ] {
+            assert_eq!(parse(name), None);
+        }
+    }
 
     #[test]
     fn reports_at_least_one_core() {

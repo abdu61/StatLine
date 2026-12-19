@@ -27,9 +27,18 @@ Interval is user-selectable: 500 / 1000 / 2000 / 5000 ms.
 `SYSTEM_PROCESSOR_PERFORMANCE_INFORMATION[]`; same idle/total math per core.
 
 **CPU MHz**
-`CallNtPowerInformation(ProcessorInformation)` → current MHz per core; average for the
-strip. Falls back to the registry base clock (`HKLM\HARDWARE\DESCRIPTION\System\
-CentralProcessor\0\~MHz`) if unavailable, and the label says "base" in that case.
+While a detail window is open, collect `\Processor Information(*)\% Processor Performance`
+with [PDH_FMT_NOCAP100](https://learn.microsoft.com/en-us/windows/win32/api/pdh/nf-pdh-pdhgetformattedcounterarrayw)
+so values above 100% survive. Estimate speed as nominal registry MHz times
+performance divided by 100. Use `_Total` for the overall speed and numeric
+instances for the per-core grid. Show positive whole percentages above base
+as boost. This is an interval estimate, not a hardware maximum. Busy time
+still uses the time deltas above.
+
+Skip the first rate after opening or a long gap. Use power management clocks
+from `CallNtPowerInformation` for missing readings, in safe mode and for
+per-core speeds on multi-node machines where local indices may repeat.
+Stop the performance query when the last detail surface closes.
 
 **Memory**
 `GlobalMemoryStatusEx` for total/available; `GetPerformanceInfo` for commit total/limit

@@ -46,6 +46,7 @@ pub struct Sampler {
     /// Static processor identity, read once.
     cpu_name: Option<String>,
     cpu_base_mhz: Option<u32>,
+    cpu_performance: Option<metrics::cpu::ProcessorPerformance>,
     /// Static platform identity, read once.
     os: Option<String>,
     computer: Option<String>,
@@ -90,6 +91,7 @@ impl Sampler {
             battery: BatteryState::new(),
             cpu_name: metrics::processor_name(),
             cpu_base_mhz: metrics::base_mhz(),
+            cpu_performance: None,
             os: platform.os,
             computer: platform.computer,
             memory_modules: None,
@@ -115,6 +117,11 @@ impl Sampler {
             return;
         }
         self.details_visible = visible;
+        self.cpu_performance = if visible && !self.safe_mode && self.cpu_base_mhz.is_some() {
+            metrics::cpu::ProcessorPerformance::open()
+        } else {
+            None
+        };
         self.process.reset();
         self.disk.set_details_visible(visible);
         self.battery.set_details_visible(visible);
@@ -137,6 +144,7 @@ impl Sampler {
         self.safe_mode = enabled;
         if enabled {
             self.details_visible = false;
+            self.cpu_performance = None;
             self.process.reset();
             self.disk.set_details_visible(false);
             self.battery.set_details_visible(false);
@@ -254,12 +262,18 @@ impl Sampler {
         self.previous_total = Some(total);
         self.previous_cores = cores;
 
-        let core_mhz = metrics::per_core_mhz();
+        let gap = elapsed.is_none_or(|d| d > Duration::from_secs(15));
+        let performance = self
+            .cpu_performance
+            .as_mut()
+            .and_then(|counter| counter.sample(self.previous_cores.len(), gap));
+        let (mhz, per_core_mhz) =
+            cpu::clocks(metrics::per_core_mhz(), self.cpu_base_mhz, performance);
         Some(CpuSample {
             total_percent,
             per_core_percent,
-            per_core_mhz: core_mhz.clone(),
-            mhz: metrics::average_mhz(&core_mhz),
+            per_core_mhz,
+            mhz,
             name: self.cpu_name.clone(),
             base_mhz: self.cpu_base_mhz,
             average_1m_percent: self.average_1m,
@@ -364,6 +378,20 @@ fn sample_memory() -> Option<MemorySample> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn boost_query_stops_when_hidden_or_in_safe_mode() {
+        let mut sampler = Sampler::new();
+        assert!(sampler.cpu_performance.is_none());
+        sampler.set_detail_surfaces(true);
+        sampler.set_detail_surfaces(false);
+        assert!(sampler.cpu_performance.is_none());
+        sampler.set_detail_surfaces(true);
+        sampler.set_safe_mode(true);
+        assert!(sampler.cpu_performance.is_none());
+        sampler.set_detail_surfaces(true);
+        assert!(sampler.cpu_performance.is_none());
+    }
 
     #[test]
     fn first_sample_has_no_cpu_percentage() {

@@ -20,8 +20,8 @@ fn synthetic() -> Snapshot {
         cpu: Some(CpuSample {
             total_percent: 23.0,
             per_core_percent: vec![12.0, 44.0, 8.0, 31.0, 5.0, 61.0, 17.0, 9.0],
-            per_core_mhz: vec![3200, 3400, 3100, 3300, 3200, 3500, 3100, 3000],
-            mhz: Some(2400),
+            per_core_mhz: vec![3600, 4200, 3500, 4500, 3800, 4000, 3600, 3900],
+            mhz: Some(3960),
             name: Some(String::from("AMD Ryzen 7 7840U w/ Radeon 780M Graphics")),
             base_mhz: Some(3300),
             average_1m_percent: 21.0,

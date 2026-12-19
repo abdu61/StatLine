@@ -10,7 +10,7 @@ driver or service, or opens a network connection.
 
 | Capability | Used for | API |
 |---|---|---|
-| CPU time, per-core clocks | CPU card, core grid | `GetSystemTimes`, `NtQuerySystemInformation`, `CallNtPowerInformation` |
+| CPU time, per-core clocks | CPU card, core grid | `GetSystemTimes`, `NtQuerySystemInformation`, PDH `\Processor Information(*)\% Processor Performance`, `CallNtPowerInformation` |
 | Physical memory, commit, cache | Memory card | `GlobalMemoryStatusEx`, `GetPerformanceInfo` |
 | Process IDs, creation times, image names, threads, CPU times and private working sets | Top processes | `NtQuerySystemInformation(SystemProcessInformation)` |
 | Local executable descriptions | Friendly labels for leading processes | Limited query handles, `GetProcessTimes`, `QueryFullProcessImageNameW`, Windows version resources. Paths are transient. |

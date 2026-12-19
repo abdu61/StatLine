@@ -26,10 +26,10 @@ pub struct CpuSample {
     pub total_percent: f32,
     /// Busy percentage per logical core, 0..=100. Empty until two samples exist.
     pub per_core_percent: Vec<f32>,
-    /// Current clock per logical core in MHz, in the same order; empty if the
-    /// power subsystem does not report per-core clocks.
+    /// Interval speed in MHz per logical processor, falling back to power
+    /// state clocks if performance feedback is unavailable. Zero is unknown.
     pub per_core_mhz: Vec<u32>,
-    /// Current average core clock, if the platform reports it.
+    /// Effective speed across active processors, or the mean reported clock.
     pub mhz: Option<u32>,
     /// Processor marketing name, e.g. "AMD Ryzen 7 7840U …".
     pub name: Option<String>,

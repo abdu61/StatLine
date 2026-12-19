@@ -3,8 +3,8 @@
 use crate::panel::Panel;
 use statline_core::model::{ProcessEntry, Snapshot};
 use statline_core::units::{
-    TemperatureUnit, UnitSystem, format_bytes, format_duration, format_frequency, format_percent,
-    format_percent_precise, format_rate, format_rate_short, format_temperature_in,
+    TemperatureUnit, UnitSystem, format_bytes, format_cpu_speed, format_duration, format_frequency,
+    format_percent, format_percent_precise, format_rate, format_rate_short, format_temperature_in,
 };
 use statline_render::{Align, Color, Palette, Surface, TextEngine, radius};
 
@@ -186,7 +186,7 @@ pub fn model_with_units(
                     Some(mhz) => format!(
                         "{} logical processors \u{00b7} {}",
                         cpu.per_core_percent.len().max(1),
-                        format_frequency(mhz)
+                        format_cpu_speed(mhz)
                     ),
                     None => format!("{} logical processors", cpu.per_core_percent.len().max(1)),
                 },
@@ -210,6 +210,27 @@ pub fn model_with_units(
                         mhz: cpu.per_core_mhz.get(index).copied().filter(|mhz| *mhz > 0),
                     })
                     .collect();
+                if let Some(speed) = cpu.mhz.filter(|&mhz| mhz > 0) {
+                    let mut value = format_cpu_speed(speed);
+                    if let Some(base) = cpu.base_mhz.filter(|&base| base > 0) {
+                        let boost = ((f64::from(speed) / f64::from(base) - 1.0) * 100.0).round();
+                        // A nominal 2 GHz can be recorded as 1996 MHz in
+                        // the registry. Avoid claiming a +0% boost.
+                        if boost >= 1.0 {
+                            value.push_str(&format!("  \u{00b7}  +{boost:.0}% boost"));
+                        }
+                    }
+                    detail_rows.push(DetailRow {
+                        label: String::from("Speed"),
+                        value,
+                    });
+                }
+                if let Some(base) = cpu.base_mhz.filter(|&base| base > 0) {
+                    detail_rows.push(DetailRow {
+                        label: String::from("Base clock"),
+                        value: format_cpu_speed(base),
+                    });
+                }
                 detail_rows.push(DetailRow {
                     label: String::from("Averages"),
                     value: format!(
@@ -219,12 +240,6 @@ pub fn model_with_units(
                         format_percent(cpu.average_15m_percent)
                     ),
                 });
-                if let Some(base) = cpu.base_mhz {
-                    detail_rows.push(DetailRow {
-                        label: String::from("Base clock"),
-                        value: format_frequency(base),
-                    });
-                }
             }
         }
     }
@@ -1262,8 +1277,39 @@ mod tests {
         assert_eq!(model.cores[0].mhz, Some(3000));
         assert_eq!(model.cores[1].mhz, Some(2000));
         assert_eq!(model.processes.len(), 1);
-        assert_eq!(model.detail_rows.len(), 1);
-        assert_eq!(model.detail_rows[0].label, "Averages");
+        assert_eq!(model.detail_rows.len(), 2);
+        assert_eq!(model.detail_rows[0].value, "2.40 GHz");
+        assert_eq!(model.detail_rows[1].label, "Averages");
+    }
+
+    #[test]
+    fn cpu_speed_separates_boost_from_usage_and_nominal_clock() {
+        let show = |mhz, base_mhz| {
+            let mut s = snapshot();
+            let cpu = s.cpu.as_mut().expect("test CPU");
+            cpu.mhz = mhz;
+            cpu.base_mhz = base_mhz;
+            model_focused(
+                &s,
+                &History::default(),
+                Some(Focus::Cpu),
+                UnitSystem::Binary,
+            )
+        };
+        let boosted = show(Some(3200), Some(2000));
+        assert_eq!(boosted.rows[0].value, "23%");
+        assert_eq!(
+            boosted.detail_rows[0].value,
+            "3.20 GHz  \u{00b7}  +60% boost"
+        );
+        assert_eq!(boosted.detail_rows[1].value, "2.00 GHz");
+        assert_eq!(
+            show(Some(2000), Some(1996)).detail_rows[0].value,
+            "2.00 GHz"
+        );
+        assert_eq!(show(Some(800), Some(2000)).detail_rows[0].value, "800 MHz");
+        assert_eq!(show(None, Some(2000)).detail_rows[0].label, "Base clock");
+        assert_eq!(show(Some(3200), None).detail_rows[0].value, "3.20 GHz");
     }
 
     #[test]

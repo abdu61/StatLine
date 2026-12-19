@@ -76,9 +76,10 @@ detail sampling on
   telemetry rides the 3 s GPU cadence: NVML for NVIDIA, ADL PMLog/Overdrive5 for AMD
   (temperature, fan, power, clocks). Every source degrades to hidden; they share the
   process table's surface-visibility gate.
-- **CPU detail**: current load plus 1/5/15-minute exponentially smoothed averages
-  computed from real elapsed time, a labelled core grid with each core's percentage and
-  clock from `CallNtPowerInformation`, the registry processor name and nominal base clock.
+- **CPU detail** shows busy time, 1/5/15-minute averages, per-core clocks
+  and speed relative to the nominal base. While details are visible, Windows
+  processor performance feedback can report speeds above base. Power state
+  clocks are the fallback when the rate is unavailable or warming up.
 - **Memory detail**: commit/cached plus aggregate page-file (swap) usage from
   `SystemPageFileInformation`, all converted from pages to bytes.
 - **Disk detail**: aggregate read/write and per-volume used/total, temperature, plus

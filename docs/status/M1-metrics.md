@@ -8,6 +8,8 @@
 - [x] Units + formatting (binary/decimal bytes, rates, %, duration, clock) + tests
 - [x] Ring buffer for chart series + tests
 - [x] CPU total (`GetSystemTimes`), per-core (`NtQuerySystemInformation`), MHz
+- [x] Boost-aware CPU speed and per-core estimates from uncapped Windows
+      processor performance counters, with power information as a fallback
 - [x] Memory (`GlobalMemoryStatusEx` + `GetPerformanceInfo`)
 - [x] Disk: one cached PDH query (English counter paths) + volume capacity
 - [x] Network: cached interface list + `GetIfEntry2` per tick
@@ -48,9 +50,6 @@ cargo clippy -D warnings -> clean
 
 ## Open issues
 
-- CPU MHz is static (2.0 GHz) on this Ryzen 4700U, same as WMI. Options: label it "base"
-  or derive the effective clock from PDH `% Processor Performance`. Decide when the PDH
-  frequency counter is added (not required for M2/M3).
 - GPU utilization sums all engine instances; on multi-GPU systems this mixes adapters.
   Acceptable for v1; revisit when per-adapter selection exists.
 - ACPI thermal zone (labelled "System") not implemented yet. Deliberately deferred to M7
