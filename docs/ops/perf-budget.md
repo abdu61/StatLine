@@ -68,6 +68,8 @@ private bytes past 25 MB.
 | Battery | ~12 us |
 | Volume enumeration | ~72–80 us |
 | Process table (`NtQuerySystemInformation`) | **~4.75 ms** (250 processes) |
+| Process table with ranking and cached labels (2026-12-19) | **2.88 ms** warm, **8.73 ms** first query (263 processes) |
+| GPU PDH and cached adapter capacities (2026-12-19) | **249 µs** |
 | ACPI thermal zone (PDH wildcard) | ~1.16 ms |
 | Drive temperatures (2 IOCTLs per volume) | **~11.2 ms** |
 | Battery details (SetupAPI + IOCTL) | ~0.14 ms |

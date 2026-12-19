@@ -116,6 +116,7 @@ fn synthetic() -> Snapshot {
             ..Default::default()
         }),
         processes: Some(ProcessSample {
+            cpu_interval: Some(std::time::Duration::from_secs(2)),
             total: 248,
             top: vec![
                 ProcessEntry {

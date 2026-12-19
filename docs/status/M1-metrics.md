@@ -11,7 +11,9 @@
 - [x] Memory (`GlobalMemoryStatusEx` + `GetPerformanceInfo`)
 - [x] Disk: one cached PDH query (English counter paths) + volume capacity
 - [x] Network: cached interface list + `GetIfEntry2` per tick
-- [x] GPU: PDH wildcard engines + GPU process memory, DXGI budget
+- [x] GPU: busiest engine by adapter and node, adapter-level dedicated usage and capacity
+- [x] Independent CPU, private working set and GPU leaders with bounded local display-name lookup
+- [x] PID and creation time checks, interval validation and failure recovery (2026-12-19)
 - [x] Battery: `GetSystemPowerStatus` + `CallNtPowerInformation`
 - [x] Sampler thread: condvar-paced, `ArcSwap<Snapshot>`, live interval change
 - [x] `--probe`, `--bench`, `--profile`

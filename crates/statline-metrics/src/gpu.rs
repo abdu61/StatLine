@@ -7,7 +7,7 @@
 //! same cadence and is entirely optional.
 
 use statline_core::model::GpuSample;
-use statline_win::metrics::gpu::GpuCounters;
+use statline_win::metrics::gpu::{EngineSamples, GpuCounters};
 use statline_win::metrics::gpu_vendor::VendorSensors;
 use std::time::{Duration, Instant};
 
@@ -25,7 +25,7 @@ pub struct GpuState {
     vendor_unavailable: bool,
     cached: Option<GpuSample>,
     cached_at: Option<Instant>,
-    per_process: Vec<(u32, f32)>,
+    per_process: EngineSamples,
 }
 
 impl Default for GpuState {
@@ -45,12 +45,12 @@ impl GpuState {
             vendor_unavailable: false,
             cached: None,
             cached_at: None,
-            per_process: Vec::new(),
+            per_process: EngineSamples::default(),
         }
     }
 
     /// Per-PID GPU utilization from the last collection, refreshed with it.
-    pub fn per_process(&self) -> &[(u32, f32)] {
+    pub fn per_process(&self) -> &EngineSamples {
         &self.per_process
     }
 
@@ -90,22 +90,27 @@ impl GpuState {
         let counters = self
             .counters
             .as_ref()
-            .and_then(|counters| counters.sample());
-        self.per_process = self
-            .counters
-            .as_ref()
-            .map(|counters| counters.utilization_by_process())
-            .unwrap_or_default();
+            .and_then(|query| query.sample_into(&mut self.per_process));
+        if counters.is_none() {
+            self.per_process.active.clear();
+            // Recreate a broken PDH query on the next collection. A driver
+            // reset can invalidate a handle that opened successfully.
+            self.counters = None;
+        }
         let vendor = self.vendor.as_mut().and_then(|vendor| vendor.read());
         if counters.is_none() && vendor.is_none() {
+            self.cached = None;
+            self.cached_at = Some(now);
             return None;
         }
 
-        let counters = counters.unwrap_or_default();
         let vendor = vendor.unwrap_or_default();
         let utilization = counters
-            .utilization_percent
-            .max(vendor.utilization_percent.unwrap_or(0.0).clamp(0.0, 100.0));
+            .map(|sample| sample.utilization_percent)
+            .or(vendor.utilization_percent)
+            .unwrap_or_default()
+            .clamp(0.0, 100.0);
+        let counters = counters.unwrap_or_default();
 
         let sample = GpuSample {
             utilization_percent: utilization,

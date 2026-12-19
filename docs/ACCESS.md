@@ -12,8 +12,9 @@ driver or service, or opens a network connection.
 |---|---|---|
 | CPU time, per-core clocks | CPU card, core grid | `GetSystemTimes`, `NtQuerySystemInformation`, `CallNtPowerInformation` |
 | Physical memory, commit, cache | Memory card | `GlobalMemoryStatusEx`, `GetPerformanceInfo` |
-| Per-process CPU time, working set, names | Top processes | `NtQuerySystemInformation(SystemProcessInformation)` |
-| GPU engines, VRAM | GPU card | PDH `\GPU Engine(*)`, DXGI `QueryVideoMemoryInfo` |
+| Process IDs, creation times, image names, threads, CPU times and private working sets | Top processes | `NtQuerySystemInformation(SystemProcessInformation)` |
+| Local executable descriptions | Friendly labels for leading processes | Limited query handles, `GetProcessTimes`, `QueryFullProcessImageNameW`, Windows version resources. Paths are transient. |
+| GPU engines, VRAM | GPU card | PDH `\GPU Engine(*)`, `\GPU Adapter Memory(*)`, DXGI adapter descriptions |
 | Per-process GPU share | GPU page process table | same `\GPU Engine(*)` counter, PID parsed from the instance name |
 | Disk throughput, per-disk | Disk card | PDH `\PhysicalDisk(*)` |
 | Thermal zone | System card | PDH `\Thermal Zone Information(*)` |

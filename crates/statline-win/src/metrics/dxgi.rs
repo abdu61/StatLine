@@ -1,44 +1,33 @@
-//! DXGI queries: video memory in use and available.
+//! Installed dedicated GPU memory per physical adapter.
 
 use windows::Win32::Graphics::Dxgi::{
-    CreateDXGIFactory1, DXGI_MEMORY_SEGMENT_GROUP_LOCAL, DXGI_MEMORY_SEGMENT_GROUP_NON_LOCAL,
-    DXGI_QUERY_VIDEO_MEMORY_INFO, IDXGIAdapter3, IDXGIFactory1,
+    CreateDXGIFactory1, DXGI_ADAPTER_FLAG_SOFTWARE, IDXGIFactory1,
 };
-use windows::core::Interface;
 
-/// `(used_bytes, budget_bytes)` for the first enumerated adapter.
-///
-/// Integrated GPUs report their memory as non-local, so both segments are
-/// summed. Returns `None` when DXGI is unavailable or the adapter does not
-/// report budgets (older drivers).
-pub fn video_memory() -> Option<(u64, u64)> {
+/// Visit each hardware adapter's LUID and dedicated capacity. A process's
+/// DXGI budget is a residency target and can differ from physical capacity.
+pub(super) fn dedicated_memory(mut visit: impl FnMut(u64, u64)) -> Option<()> {
     // SAFETY: standard COM creation with a checked result.
     let factory: IDXGIFactory1 = unsafe { CreateDXGIFactory1() }.ok()?;
-
-    // SAFETY: adapter index 0 is requested directly; a failure means "no GPU".
-    let adapter = unsafe { factory.EnumAdapters1(0) }.ok()?;
-
-    // SAFETY: QI for the DXGI 1.4 interface used for memory budgets.
-    let adapter3: IDXGIAdapter3 = adapter.cast().ok()?;
-
-    let mut used: u64 = 0;
-    let mut budget: u64 = 0;
-    for group in [
-        DXGI_MEMORY_SEGMENT_GROUP_LOCAL,
-        DXGI_MEMORY_SEGMENT_GROUP_NON_LOCAL,
-    ] {
-        let mut info = DXGI_QUERY_VIDEO_MEMORY_INFO::default();
-        // SAFETY: `info` is a valid out-parameter; node 0 is the whole adapter.
-        if unsafe { adapter3.QueryVideoMemoryInfo(0, group, &mut info) }.is_ok() {
-            used = used.saturating_add(info.CurrentUsage);
-            budget = budget.saturating_add(info.Budget);
+    for index in 0.. {
+        // SAFETY: the factory is live. Enumeration ends when DXGI has no
+        // adapter for this zero-based index.
+        let Ok(adapter) = (unsafe { factory.EnumAdapters1(index) }) else {
+            break;
+        };
+        // SAFETY: GetDesc1 returns an owned description for this live adapter.
+        let desc = unsafe { adapter.GetDesc1() }.ok()?;
+        if desc.Flags & DXGI_ADAPTER_FLAG_SOFTWARE.0 as u32 != 0 {
+            continue;
+        }
+        let luid = ((desc.AdapterLuid.HighPart as u64) << 32) | desc.AdapterLuid.LowPart as u64;
+        let capacity =
+            (desc.DedicatedVideoMemory as u64).saturating_add(desc.DedicatedSystemMemory as u64);
+        if capacity != 0 {
+            visit(luid, capacity);
         }
     }
-
-    if budget == 0 {
-        return None;
-    }
-    Some((used.min(budget), budget))
+    Some(())
 }
 
 #[cfg(test)]
@@ -46,10 +35,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn reports_memory_or_none() {
-        if let Some((used, budget)) = video_memory() {
-            assert!(budget > 0);
-            assert!(used <= budget);
-        }
+    fn reports_only_adapters_with_dedicated_memory() {
+        let _ = dedicated_memory(|_, capacity| assert!(capacity > 0));
     }
 }

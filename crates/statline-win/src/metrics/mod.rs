@@ -15,6 +15,7 @@ pub mod net;
 pub mod os;
 pub mod pdh;
 pub mod process;
+pub mod process_names;
 pub mod smbios;
 pub mod thermal;
 

@@ -67,7 +67,9 @@ impl MemorySample {
 
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct GpuSample {
+    /// Busiest engine across adapters, or vendor load when counters are unavailable.
     pub utilization_percent: f32,
+    /// Dedicated usage and capacity across matching physical adapters.
     pub vram_used_bytes: u64,
     pub vram_total_bytes: u64,
     /// Adapter name from the vendor driver, when available.
@@ -236,9 +238,11 @@ pub struct MemoryModuleInfo {
 /// process-table query never runs in the background.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct ProcessSample {
+    /// Actual elapsed time between successful process table queries.
+    pub cpu_interval: Option<std::time::Duration>,
     /// Processes the kernel reported, before the top-N cut.
     pub total: u32,
-    /// Highest-CPU processes, descending.
+    /// Union of CPU, private memory and GPU leaders in descending CPU order.
     pub top: Vec<ProcessEntry>,
 }
 
@@ -246,7 +250,7 @@ pub struct ProcessSample {
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct ProcessEntry {
     pub pid: u32,
-    /// Executable name, e.g. `chrome.exe`.
+    /// Application display name, with the executable stem as a fallback.
     pub name: String,
     /// Live threads across grouped instances.
     pub threads: u32,
@@ -255,16 +259,14 @@ pub struct ProcessEntry {
     /// Share of total CPU capacity (sum of all cores), 0..=100.
     ///
     /// This is the Task Manager scale: one saturated core on an eight-core
-    /// machine reads 12.5 %, and the column sums to the CPU total. `None`
+    /// machine reads 12.5 %. `None`
     /// until a second sample provides a delta, so the UI can show "—" rather
     /// than claim a busy process is idle.
     pub cpu_percent: Option<f32>,
-    /// Share of GPU engine time across all engines, 0..=100.
-    ///
-    /// Summed from `\GPU Engine(*)\Utilization Percentage` per PID, the same
-    /// counter Task Manager's GPU column reads. `None` when the machine has no
-    /// GPU counters or the process used none this interval.
+    /// Busiest engine after grouping instances by executable, 0..=100.
+    /// `None` when GPU counters are unavailable or no activity was reported.
     pub gpu_percent: Option<f32>,
+    /// Private working set. Excludes pages shared by multiple processes.
     pub working_set_bytes: u64,
 }
 

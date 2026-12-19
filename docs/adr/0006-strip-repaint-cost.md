@@ -66,3 +66,13 @@ only visible when the user asked for it. The tray-only path genuinely is 0.000 %
 - The 0.2 % line remains as a **target**, explicitly not met, with this ADR as the reason
   rather than a silent edit.
 - Any future change that adds work to the tick must show its cost here.
+
+## 2026-12-19 · adapter memory and process names
+
+Opening a DXGI factory at every GPU refresh added avoidable cost. Recheck
+installed capacity once a minute and match by adapter LUID. Live utilization
+and dedicated usage retain the three-second cadence. The [measured runs](../ops/perf-log.md)
+showed 2.083 ms CPU per sample before caching and 1.432 ms over 120 samples
+afterward. Wall p95 remained high. The new local display-name lookup is
+limited to the process query while a detail surface is visible. No new timer,
+background thread or network access was added.

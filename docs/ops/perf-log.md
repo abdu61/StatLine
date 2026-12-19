@@ -146,3 +146,26 @@ cargo run -p statline-app -- --probe                   # live values
 `--bench` reports wall time (median is the gate), process CPU time, and memory.
 Wall-clock numbers on a loaded desktop are dominated by scheduler jitter, so the median
 plus `--profile`'s tight loop are the real measures.
+
+## 2026-12-19 · process and GPU measurements
+
+| Build | Mode | Interval | CPU mean | WS | Private | Wall median | Wall p95 |
+|---|---|---|---|---|---|---|---|
+| Existing portable 0.1.0 | 60 samples | 1 s | 1.562 ms | 18.9 MB | 7.3 MB | 1.281 ms | 23.624 ms |
+| Revised release before capacity cache | 60 samples | 1 s | 2.083 ms | 17.7 MB | 7.3 MB | 1.231 ms | 22.659 ms |
+| Revised release with capacity cache | 120 samples | 1 s | 1.432 ms | 17.8 MB | 6.6 MB | 1.039 ms | 18.816 ms |
+
+These are sampler-only runs on the same desktop. CPU time is coarse and
+wall p95 exceeded the 3 ms guideline in all three. The final run used 0.143%
+of one core. In 100 tight-loop iterations, the full sampler averaged 452 µs
+with detail off. GPU collection averaged 249 µs with the reused storage.
+
+The release timing test measured 263 processes, 8.73 ms for the first query
+including descriptions, then 2.88 ms mean, 2.70 ms median and 4.11 ms p95 for
+100 warm queries. The name cache took about 2 µs for 24 hits. A cold batch
+of local version queries can span multiple refreshes. The 8 ms budget limits
+when a lookup starts and cannot interrupt a Windows call.
+
+Nearby samples of Windows `Working Set - Private` and the live Memory flyout
+were 738.8 and 745 MiB for Visual Studio Code, 422.8 and 424 MiB for Firefox.
+They were collected independently while the processes were running.

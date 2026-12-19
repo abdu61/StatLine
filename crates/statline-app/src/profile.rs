@@ -78,8 +78,9 @@ pub fn run(iterations: u32) {
         black_box(metrics::disk::volume_temperatures());
     });
     if let Some(gpu) = statline_win::metrics::gpu::GpuCounters::open() {
+        let mut cache = statline_win::metrics::gpu::EngineSamples::default();
         time("gpu sample (PDH + DXGI)", iterations, || {
-            black_box(gpu.sample());
+            black_box(gpu.sample_into(&mut cache));
         });
     }
     if let Some(mut vendor) = statline_win::metrics::VendorSensors::open() {

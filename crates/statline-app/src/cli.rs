@@ -34,7 +34,7 @@ pub fn print_help() {
         "  --safe-mode           Only documented CPU/memory/system counters",
         "  --reset-settings      Delete settings and window state, then exit",
         "",
-        "Access: performance counters and sensors only. No admin, no network,",
+        "Reads counters, sensors and local app descriptions. No admin, no network,",
         "no telemetry. See docs/ACCESS.md and PRIVACY.md.",
         "",
         "With no options, StatLine starts in the notification area.",

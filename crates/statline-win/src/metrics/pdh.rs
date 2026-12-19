@@ -8,6 +8,8 @@
 //!   handles per tick.
 
 use crate::to_wide;
+use std::cell::RefCell;
+
 use windows::Win32::System::Performance::{
     PDH_FMT_COUNTERVALUE, PDH_FMT_COUNTERVALUE_ITEM_W, PDH_FMT_DOUBLE, PDH_HCOUNTER, PDH_HQUERY,
     PdhAddEnglishCounterW, PdhCloseQuery, PdhCollectQueryData, PdhGetFormattedCounterArrayW,
@@ -17,6 +19,11 @@ use windows::core::{PCSTR, PCWSTR};
 
 /// `PDH_MORE_DATA`: the caller's buffer was too small, size has been updated.
 const PDH_MORE_DATA: u32 = 0x8000_07D2;
+
+// Both PDH_CSTATUS_VALID_DATA and PDH_CSTATUS_NEW_DATA carry valid values.
+fn valid(status: u32) -> bool {
+    matches!(status, 0 | 1)
+}
 
 /// An open PDH query. Closes itself on drop.
 pub struct PdhQuery {
@@ -47,7 +54,10 @@ impl PdhQuery {
         let status =
             unsafe { PdhAddEnglishCounterW(self.handle, PCWSTR(wide.as_ptr()), 0, &mut counter) };
         if status == 0 {
-            Some(PdhCounter { handle: counter })
+            Some(PdhCounter {
+                handle: counter,
+                buffer: RefCell::default(),
+            })
         } else {
             None
         }
@@ -73,6 +83,7 @@ impl Drop for PdhQuery {
 /// A counter that belongs to a [`PdhQuery`].
 pub struct PdhCounter {
     handle: PDH_HCOUNTER,
+    buffer: RefCell<Vec<u64>>,
 }
 
 impl PdhCounter {
@@ -82,126 +93,101 @@ impl PdhCounter {
         // SAFETY: `handle` belongs to a live query; `value` is a valid out-param.
         let status =
             unsafe { PdhGetFormattedCounterValue(self.handle, PDH_FMT_DOUBLE, None, &mut value) };
-        if status != 0 || value.CStatus != 0 {
+        if status != 0 || !valid(value.CStatus) {
             return None;
         }
         // SAFETY: PDH_FMT_DOUBLE was requested, so the double member is active.
         Some(unsafe { value.Anonymous.doubleValue })
     }
 
-    /// Every instance value for a wildcard counter.
-    ///
-    /// PDH is called twice: once to learn the buffer size, once to fill it.
-    /// Items without valid data (`CStatus != 0`) are skipped.
+    /// Every valid instance value for a wildcard counter.
     pub fn values(&self) -> Option<Vec<f64>> {
-        let mut size = 0u32;
-        let mut count = 0u32;
-
-        // SAFETY: a null buffer asks PDH for the required size; both
-        // out-parameters are valid.
-        let first = unsafe {
-            PdhGetFormattedCounterArrayW(self.handle, PDH_FMT_DOUBLE, &mut size, &mut count, None)
-        };
-        if first != PDH_MORE_DATA && first != 0 {
-            return None;
-        }
-        if size == 0 || count == 0 {
-            return Some(Vec::new());
-        }
-
-        // Back the buffer with u64 words so the allocation is 8-byte aligned,
-        // which is what PDH_FMT_COUNTERVALUE_ITEM_W requires.
-        let words = size.div_ceil(8) as usize;
-        let mut buffer = vec![0u64; words];
-        let items = buffer.as_mut_ptr().cast::<PDH_FMT_COUNTERVALUE_ITEM_W>();
-
-        // SAFETY: the buffer is at least `size` bytes and suitably aligned.
-        let status = unsafe {
-            PdhGetFormattedCounterArrayW(
-                self.handle,
-                PDH_FMT_DOUBLE,
-                &mut size,
-                &mut count,
-                Some(items),
-            )
-        };
-        if status != 0 {
-            return None;
-        }
-
-        let mut values = Vec::with_capacity(count as usize);
-        for index in 0..count as usize {
-            // SAFETY: PDH wrote `count` items into the buffer.
-            let item = unsafe { &*items.add(index) };
-            if item.FmtValue.CStatus != 0 {
-                continue;
-            }
-            // SAFETY: PDH_FMT_DOUBLE was requested.
-            values.push(unsafe { item.FmtValue.Anonymous.doubleValue });
-        }
+        let mut values = Vec::new();
+        self.visit(|_, value| values.push(value))?;
         Some(values)
     }
-    /// Same as [`Self::values`], but keeps the PDH instance name.
-    ///
-    /// Used for per-disk rows; the array order is not stable across collections.
+
+    /// Array order may change between collections. Keep the name for joins.
     pub fn named_values(&self) -> Option<Vec<(String, f64)>> {
-        let mut size = 0u32;
-        let mut count = 0u32;
+        let mut values = Vec::new();
+        self.visit(|name, value| values.push((String::from_utf16_lossy(name), value)))?;
+        Some(values)
+    }
 
-        // SAFETY: a null buffer asks PDH for the required size; both
-        // out-parameters are valid.
-        let first = unsafe {
-            PdhGetFormattedCounterArrayW(self.handle, PDH_FMT_DOUBLE, &mut size, &mut count, None)
-        };
-        if first != PDH_MORE_DATA && first != 0 {
-            return None;
-        }
-        if size == 0 || count == 0 {
-            return Some(Vec::new());
-        }
+    /// Borrow each valid instance from the reusable array. GPU queries can
+    /// contain thousands of idle engines, so avoid allocating their names.
+    pub(super) fn visit(&self, mut row: impl FnMut(&[u16], f64)) -> Option<()> {
+        let mut buffer = self.buffer.try_borrow_mut().ok()?;
+        for _ in 0..3 {
+            let mut count = 0u32;
+            let mut size = u32::try_from(std::mem::size_of_val(buffer.as_slice())).ok()?;
+            let items = buffer.as_mut_ptr().cast::<PDH_FMT_COUNTERVALUE_ITEM_W>();
+            let target = (!buffer.is_empty()).then_some(items);
 
-        let words = size.div_ceil(8) as usize;
-        let mut buffer = vec![0u64; words];
-        let items = buffer.as_mut_ptr().cast::<PDH_FMT_COUNTERVALUE_ITEM_W>();
-
-        // SAFETY: the buffer is at least `size` bytes and suitably aligned.
-        let status = unsafe {
-            PdhGetFormattedCounterArrayW(
-                self.handle,
-                PDH_FMT_DOUBLE,
-                &mut size,
-                &mut count,
-                Some(items),
-            )
-        };
-        if status != 0 {
-            return None;
-        }
-
-        let mut values = Vec::with_capacity(count as usize);
-        for index in 0..count as usize {
-            // SAFETY: PDH wrote `count` items into the buffer.
-            let item = unsafe { &*items.add(index) };
-            if item.FmtValue.CStatus != 0 {
+            // SAFETY: a missing target requests the size. Otherwise the u64
+            // buffer is 8-byte aligned and has the advertised byte length.
+            let status = unsafe {
+                PdhGetFormattedCounterArrayW(
+                    self.handle,
+                    PDH_FMT_DOUBLE,
+                    &mut size,
+                    &mut count,
+                    target,
+                )
+            };
+            if status == PDH_MORE_DATA {
+                // An undersized non-null buffer need not return a reliable
+                // required size. Ask again with a null target in that case.
+                if target.is_some() {
+                    buffer.clear();
+                } else {
+                    buffer.resize(size.div_ceil(8) as usize, 0);
+                }
                 continue;
             }
-            // SAFETY: PDH_FMT_DOUBLE was requested.
-            let value = unsafe { item.FmtValue.Anonymous.doubleValue };
-            let name = if item.szName.is_null() {
-                String::new()
-            } else {
-                // SAFETY: PDH owns a NUL-terminated string for this array.
-                unsafe { item.szName.to_string().unwrap_or_default() }
-            };
-            values.push((name, value));
+            if status != 0
+                || count as usize
+                    > std::mem::size_of_val(buffer.as_slice())
+                        / size_of::<PDH_FMT_COUNTERVALUE_ITEM_W>()
+            {
+                return None;
+            }
+            for index in 0..count as usize {
+                // SAFETY: PDH initialized these count items in the live buffer.
+                let item = unsafe { &*items.add(index) };
+                if !valid(item.FmtValue.CStatus) {
+                    continue;
+                }
+                // SAFETY: PDH_FMT_DOUBLE selects the double union member.
+                let value = unsafe { item.FmtValue.Anonymous.doubleValue };
+                if !value.is_finite() {
+                    continue;
+                }
+                let name = if item.szName.is_null() {
+                    &[][..]
+                } else {
+                    // SAFETY: the NUL-terminated instance name belongs to the
+                    // live PDH array and the closure can only borrow it.
+                    unsafe { item.szName.as_wide() }
+                };
+                row(name, value);
+            }
+            return Some(());
         }
-        Some(values)
+        None
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn new_and_unchanged_counter_data_are_valid() {
+        assert!(valid(0));
+        assert!(valid(1));
+        assert!(!valid(0xC000_0BBA));
+    }
 
     #[test]
     fn opens_a_query_and_reads_a_counter() {

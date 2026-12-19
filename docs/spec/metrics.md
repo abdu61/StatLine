@@ -8,8 +8,8 @@ here is user-mode and requires no elevation.
 | Data | Interval | Notes |
 |---|---|---|
 | CPU, memory, network, disk I/O | every tick (default 1000 ms) | cheap counters |
-| GPU utilization / VRAM | every tick when the GPU module is enabled | PDH wildcard, cached instance list |
-| Process table | 2 s, **only while a view that shows processes is visible** | `NtQuerySystemInformation` allocates; ~4.75 ms per query |
+| GPU utilization / VRAM | 3 s | PDH wildcards with a 60 s DXGI capacity cache |
+| Process table | First tick at least 2 s after the previous query while the flyout or dashboard is open | Reuse the query buffer and name cache |
 | Temperatures (ACPI 5 s, drive 5 min, battery 30 s) | **only while a detail surface is visible** | PDH wildcard and device IOCTLs are not free |
 | Static info (CPU model, core counts, volume list) | once, refreshed on `WM_DISPLAYCHANGE` | |
 
@@ -61,16 +61,14 @@ with the interface list and only queried while a detail surface is visible (~12 
 refresh). Strip rates use three significant digits; the segment reserves a fixed width
 for the widest value (`99.9 MiB/s`).
 
-**Processes**
-`NtQuerySystemInformation(SystemProcessInformation)`; CPU share from cumulative CPU-time
-deltas over the measured interval and total core capacity. Rows are grouped by executable
-name (case-insensitive), summing CPU and working set.
-
 **GPU utilization**
-PDH `\GPU Engine(*)\Utilization Percentage`, summed per engine and clamped to 100.
-Instance list cached for 15 s; on `PDH_INVALID_HANDLE` the query is rebuilt once.
-VRAM: `IDXGIAdapter3::QueryVideoMemoryInfo` (`CurrentUsage` / `Budget`).
-Absent on systems without GPU performance counters → the module hides.
+Sum PDH `\GPU Engine(*)\Utilization Percentage` for each adapter, physical node
+and engine. Report the busiest engine, capped at 100%. The same calculation
+within each executable group gives its GPU share. The next collection retries a
+failed PDH query. Vendor utilization can supply a missing overall reading.
+For VRAM, pair adapter-level dedicated usage with the DXGI adapter's installed
+dedicated memory by LUID and sum the matched pairs. Missing or inconsistent
+capacities show as unavailable. Vendor sensor rows describe a single adapter.
 
 **GPU temperature / fan / power / clocks**
 NVML (`nvml.dll`) and AMD ADL (`atiadlxx.dll`) are loaded lazily from the installed
@@ -104,18 +102,20 @@ detail surface is visible. If a handle is denied or the device does not report a
 temperature, the field is `None`.
 
 **Processes**
-`NtQuerySystemInformation(SystemProcessInformation)` → PID, image name, user+kernel CPU
-time, working set. CPU percent is the CPU-time delta over wall time, expressed as a
-share of **total capacity** (the Task Manager scale): a saturated core on an eight-core
-machine reads 12.5 %, and the column sums to the CPU total. No delta exists on the first
-sample, or for a process that appeared between samples → `None`, which the UI renders
-as `—`; never a false `0%`. Images without a name (Idle) are skipped; System (PID 4)
-keeps its name.
+`NtQuerySystemInformation(SystemProcessInformation)` supplies CPU time, creation
+time, thread count, image name and private working set. Calculate CPU deltas only
+when PID and creation time agree and elapsed time is positive and at most 15 s.
+Missing baselines show a dash. One saturated logical processor out of eight
+represents 12.5%. A process average may exceed a more recent whole-machine tick
+after a spike. Short-lived processes may exit between reads.
 
-The query buffer is reused, and the provider is enabled only while the flyout or the
-companion is open. Top 12 are kept in the snapshot; the flyout shows 5, the companion 8.
-Measured cost: **~4.75 ms** per query on ~250 processes, i.e. ~0.24 % of one core at the
-2 s cadence, and zero when every process surface is closed.
+Group by case-insensitive image name. Sum private resident bytes so shared pages
+are not charged repeatedly. Retain the union of the top 12 for each resource.
+For display, resolve the oldest instance's local file description or product
+name. Limit new reads to 24 per query and stop starting them after 8 ms. Cache
+up to 128 labels by PID and creation time. Protected Windows hosts can use a
+known label. Missing descriptions fall back to the image stem. Task Manager
+may split services or combine multiple executable names into one app.
 
 **Failure rules**
 

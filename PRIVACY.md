@@ -9,8 +9,12 @@ application. It works fully offline.
 ## What is processed
 
 StatLine reads system performance and sensor data on your machine — CPU, memory, disk,
-GPU, network, battery, thermal and vendor GPU readings — and displays it. Process
-information is limited to executable names, CPU time, and working-set size. It never
+GPU, network, battery, thermal and vendor GPU readings — and displays it. Detail
+views use process IDs, start times, image names, thread counts, CPU time, GPU
+activity and private working sets. To show readable names for the leading apps,
+StatLine temporarily queries their image paths and reads local version descriptions.
+It keeps a bounded name cache in memory. It does not save paths or process lists to
+its logs or settings. It never
 reads documents, browsing history, clipboard contents, keystrokes, or screen pixels.
 
 ## What is stored

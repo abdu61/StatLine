@@ -66,7 +66,9 @@ pub fn format_percent(percent: f32) -> String {
 /// one using 0.4 % of the machine is exactly what the table is for.
 pub fn format_percent_precise(percent: f32) -> String {
     let clamped = percent.clamp(0.0, 100.0);
-    if clamped < 10.0 {
+    if clamped > 0.0 && clamped < 0.05 {
+        String::from("<0.1%")
+    } else if clamped < 10.0 {
         format!("{clamped:.1}%")
     } else {
         format!("{clamped:.0}%")
@@ -247,6 +249,8 @@ mod tests {
     #[test]
     fn precise_percentages_keep_a_digit_below_ten() {
         assert_eq!(format_percent_precise(0.4), "0.4%");
+        assert_eq!(format_percent_precise(0.01), "<0.1%");
+        assert_eq!(format_percent_precise(0.0), "0.0%");
         assert_eq!(format_percent_precise(4.24), "4.2%");
         assert_eq!(format_percent_precise(9.96), "10.0%");
         assert_eq!(format_percent_precise(23.4), "23%");

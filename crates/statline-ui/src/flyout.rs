@@ -1161,6 +1161,7 @@ mod tests {
     fn process_rows_are_formatted_from_the_snapshot() {
         let mut snapshot = snapshot();
         snapshot.processes = Some(ProcessSample {
+            cpu_interval: None,
             total: 240,
             top: vec![ProcessEntry {
                 pid: 42,
@@ -1184,6 +1185,7 @@ mod tests {
     fn process_without_a_baseline_shows_a_dash() {
         let mut snapshot = snapshot();
         snapshot.processes = Some(ProcessSample {
+            cpu_interval: None,
             total: 1,
             top: vec![ProcessEntry {
                 pid: 7,
@@ -1204,6 +1206,7 @@ mod tests {
     fn memory_focus_sorts_processes_by_working_set() {
         let mut snapshot = snapshot();
         snapshot.processes = Some(ProcessSample {
+            cpu_interval: None,
             total: 2,
             top: vec![
                 ProcessEntry {
@@ -1304,6 +1307,7 @@ mod tests {
         });
         snapshot.thermal = Some(statline_core::model::ThermalSample { system_c: 60.0 });
         snapshot.processes = Some(ProcessSample {
+            cpu_interval: None,
             total: 1,
             top: vec![ProcessEntry {
                 pid: 9,
@@ -1360,6 +1364,7 @@ mod tests {
             physical: Vec::new(),
         });
         snapshot.processes = Some(ProcessSample {
+            cpu_interval: None,
             total: 1,
             top: vec![ProcessEntry {
                 pid: 9,
