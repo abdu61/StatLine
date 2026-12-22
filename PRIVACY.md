@@ -26,6 +26,8 @@ Only on your computer:
 - `%LOCALAPPDATA%\StatLine\logs\statline.log*` — operational logs (rotating)
 - `HKCU\Software\Microsoft\Windows\CurrentVersion\Run\StatLine` — only if you enable
   "Start with Windows"
+- `HKCU\Software\TaskbarWidgets\v1` — strip width, process ID and start time, so other
+  taskbar apps can stand next to the strip
 - `HKCU\Software\Microsoft\Windows\CurrentVersion\CapabilityAccessManager\...` — written by
   **Windows**, not by StatLine, only if you turn on Wi-Fi details and answer the location
   prompt. It records that you were asked.

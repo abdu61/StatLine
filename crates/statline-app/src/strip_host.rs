@@ -5,6 +5,7 @@
 
 use crate::dashboard_host::Dashboard;
 use crate::flyout_host::Flyout;
+use crate::protocol::{Protocol, Spot};
 use statline_config::{Accent, Density, Settings, StripPlacement, Temperature, Units};
 use statline_core::APP_NAME;
 use statline_core::model::Snapshot;
@@ -91,6 +92,8 @@ pub struct Host {
     /// Cached "something owns the screen" answer and when it was taken.
     fullscreen_hidden: bool,
     fullscreen_at: Option<std::time::Instant>,
+    /// Started the first time the strip stands beside the tray.
+    protocol: Option<Protocol>,
 }
 
 impl Host {
@@ -142,6 +145,7 @@ impl Host {
             geometry_at: Some(std::time::Instant::now()),
             fullscreen_hidden: false,
             fullscreen_at: None,
+            protocol: None,
         };
         host.tick();
         HOST.set(Some(host));
@@ -193,7 +197,8 @@ impl Host {
         // Hide for anything that owns the screen: fullscreen games, video,
         // presentation mode, or an auto-hidden taskbar.
         let should_hide = self.fullscreen_holder();
-        self.set_visible(!should_hide && !self.user_hidden);
+        let spot = self.spot();
+        self.set_visible(!should_hide && !self.user_hidden && spot != Spot::Hidden);
         if should_hide {
             return;
         }
@@ -209,6 +214,7 @@ impl Host {
             strip::segments_ordered(&snapshot, self.units, self.modules, Some(&self.order));
         let measured = render::measure(&mut self.renderer.text, &segments, self.scale);
         let width = measured.width.ceil().max(1.0);
+        self.update_protocol(width as i32, geometry.dpi);
 
         let size_changed = self
             .surface
@@ -265,7 +271,10 @@ impl Host {
         self.update_tray_tooltip(&segments);
 
         let padding = (4.0 * self.scale) as i32;
-        let screen_left = geometry.strip_left_for(width as i32, padding, self.placement);
+        let screen_left = match spot {
+            Spot::Right(right) => right - width as i32,
+            _ => geometry.strip_left_for(width as i32, padding, self.placement),
+        };
         let screen_top =
             geometry.rect.top + ((geometry.height() as f32 - self.height) / 2.0) as i32;
 
@@ -341,6 +350,24 @@ impl Host {
             if let Some(surface) = self.surface.as_ref() {
                 surface.present_layered(self.hwnd, 0, 0);
             }
+        }
+    }
+
+    fn spot(&self) -> Spot {
+        self.protocol
+            .as_ref()
+            .map(Protocol::spot)
+            .unwrap_or_default()
+    }
+
+    /// Tell the other taskbar apps how wide the strip is.
+    fn update_protocol(&mut self, width: i32, dpi: u32) {
+        let beside_tray = self.placement == taskbar::Placement::Right && !self.user_hidden;
+        if beside_tray && self.protocol.is_none() {
+            self.protocol = Some(Protocol::start());
+        }
+        if let Some(protocol) = &self.protocol {
+            protocol.set_want(self.hwnd, beside_tray.then_some(width), dpi);
         }
     }
 
@@ -802,7 +829,7 @@ pub extern "system" fn strip_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
             strip_window::set_refresh_timer(hwnd, TIMER_ID, 1000);
             LRESULT(0)
         }
-        WM_TIMER => {
+        WM_TIMER | strip_window::WM_STRIP_WAKE => {
             with_host(Host::tick);
             LRESULT(0)
         }

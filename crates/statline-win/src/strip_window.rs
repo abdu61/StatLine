@@ -24,6 +24,22 @@ use windows::core::{PCWSTR, Result};
 /// Class name used by the strip window.
 pub const STRIP_CLASS: &str = "StatLineStripWindow";
 
+/// Posted by [`wake`]: the strip has a new place beside the tray.
+pub const WM_STRIP_WAKE: u32 = windows::Win32::UI::WindowsAndMessaging::WM_APP + 2;
+
+/// Ask the strip to refresh, from any thread.
+pub fn wake(hwnd: HWND) {
+    // SAFETY: posting carries no pointers; a stale handle only makes it fail.
+    unsafe {
+        let _ = windows::Win32::UI::WindowsAndMessaging::PostMessageW(
+            Some(hwnd),
+            WM_STRIP_WAKE,
+            Default::default(),
+            Default::default(),
+        );
+    }
+}
+
 /// Request a single leave notification for the strip under the cursor.
 pub fn track_leave(hwnd: HWND) -> bool {
     use windows::Win32::UI::Input::KeyboardAndMouse::{

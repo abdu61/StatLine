@@ -32,6 +32,7 @@ Registry keys read:
 - `HKCU\Software\Microsoft\Windows\DWM` — accent colour
 - `HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced` — `TaskbarAl`
   (taskbar alignment) and related layout values
+- `HKCU\Software\TaskbarWidgets\v1` — widths and order of the apps beside the tray
 - `HKLM\HARDWARE\DESCRIPTION\System\CentralProcessor\0` — processor name and base clock
 - `HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion` — Windows edition/build
 - `HKLM\SYSTEM\CurrentControlSet\Control\ComputerName\ComputerName` — computer name
@@ -64,6 +65,7 @@ name of the network you are already connected to, and nothing else.
 | `%APPDATA%\StatLine\window.json` | companion moved/resized/closed |
 | `%LOCALAPPDATA%\StatLine\logs\statline.log*` | normal logging, rotating at 1 MB × 3 |
 | `HKCU\Software\Microsoft\Windows\CurrentVersion\Run\StatLine` | only when "Start with Windows" is enabled |
+| `HKCU\Software\TaskbarWidgets\v1` | while the strip is beside the tray: its width, process ID and start time, and the free taskbar space |
 
 Nothing else is written. Portable builds keep no files outside those directories.
 Uninstalling is deleting the folder and, if enabled, the `Run` value (Settings →

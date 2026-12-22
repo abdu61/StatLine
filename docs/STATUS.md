@@ -37,6 +37,8 @@ detail sampling on
   `TaskbarAl`: **Right** anchors to the tray; **Left** uses the far-left free area on a
   centred taskbar, or the space after the app-button group when the taskbar is
   left-aligned (so it never overlays Start or the app buttons).
+- **Beside other apps**: with placement Right the strip follows the Taskbar Widgets
+  protocol and stands in one row with other apps that support it.
 - **Flyout**: opens on strip click, toggles closed on a second click, closes on Esc or
   focus loss. A segment click shows only that module — CPU with per-core bars and the
   CPU process table, Memory with commit/cache and top memory apps, Disk with volumes,

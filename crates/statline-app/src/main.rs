@@ -5,6 +5,7 @@ mod cli;
 mod dashboard_host;
 mod flyout_host;
 mod profile;
+mod protocol;
 mod settings_host;
 mod snapshots;
 mod strip_host;

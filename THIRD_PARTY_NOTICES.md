@@ -11,6 +11,7 @@ that `deny.toml` enforces in CI.
 | `log` | MIT OR Apache-2.0 | © The Rust Project Developers |
 | `thiserror` / `thiserror-impl` | MIT OR Apache-2.0 | © David Tolnay |
 | `serde` / `serde_derive` / `serde_json` | MIT OR Apache-2.0 | © Erick Tryzelaar, David Tolnay and contributors |
+| `taskbar-widgets` | MIT OR Apache-2.0 | © Tsprnay |
 | `arc-swap` | MIT OR Apache-2.0 | © Michal Vaner |
 
 Transitive dependencies are pinned in `Cargo.lock` and restricted to the same permissive
