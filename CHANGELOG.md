@@ -6,6 +6,12 @@ All notable changes to StatLine are recorded here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- On the right side, the strip shares the space beside the tray with other apps that
+  support the [Taskbar Widgets protocol](https://github.com/Tsprnay/taskbar-widgets-protocol),
+  in the order set in `HKCU\Software\TaskbarWidgets\v1\Order`.
+
 ## [0.2.1] - 2026-12-19
 
 ### Fixed

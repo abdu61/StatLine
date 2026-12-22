@@ -20,3 +20,4 @@ statline-render.workspace = true
 statline-ui.workspace = true
 statline-win.workspace = true
 log.workspace = true
+taskbar-widgets.workspace = true

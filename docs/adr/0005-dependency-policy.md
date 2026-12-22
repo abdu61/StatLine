@@ -25,6 +25,7 @@
 | `thiserror` | MIT OR Apache-2.0 | tiny | Ergonomic error enums in library crates. |
 | `serde` | MIT OR Apache-2.0 | small | Settings (de)serialization. |
 | `serde_json` | MIT OR Apache-2.0 | small | Human-readable, diffable settings file. |
+| `taskbar-widgets` | MIT OR Apache-2.0 | +83 KB in the exe, pulls in `windows-sys` 0.61 | Shares the space beside the tray with other taskbar apps. Without it, each app has to recognise the others and move around them. It starts no threads or timers. The app's own thread waits on the registry and looks at the tray once a second; cost in the [performance log](../ops/perf-log.md). |
 
 Planned, pending justification when added: `arc-swap` (lock-free snapshot publish).
 Rejected so far: `tokio` (no async work to do), `sysinfo` (queries cost far more than

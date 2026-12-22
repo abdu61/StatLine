@@ -26,6 +26,12 @@ placement "left":
     strip.left  = start.right + 4  (falls back to taskbar.left + 4)
 ```
 
+With placement "right", the [Taskbar Widgets protocol](https://github.com/Tsprnay/taskbar-widgets-protocol)
+gives `strip.right` once it has a place for the strip, and can hide it when there is no
+room. The user sets the order in `HKCU\Software\TaskbarWidgets\v1\Order`. Until there is
+a place, the formula above applies. The registry and UI Automation work is in
+`statline-app/src/protocol.rs`, on its own thread, because measuring waits for Explorer.
+
 Guard rails:
 
 - Never overlap `TrayNotifyWnd` or `Start`; if `strip.left < start.right + 4`, shrink

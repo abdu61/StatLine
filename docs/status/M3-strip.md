@@ -20,6 +20,7 @@
 - [x] Explorer restart: the app message window handles `TaskbarCreated` and recreates
       the strip for both placement tiers
 - [x] `--tray-only` escape hatch; strip on by default
+- [x] Share the space beside the tray through the Taskbar Widgets protocol
 - [x] 60 s soak: WS 29.9 → 30.0 MB, private 13.9 → 14.5 MB, handles 310 → 314 (flat)
 
 ## Remaining

@@ -201,3 +201,13 @@ Median wall time was 1.074 ms, mean 4.223 ms and p95 18.742 ms. Working
 set was 17.8 MB and private memory 7.0 MB. Mean CPU was 1.615 ms per tick.
 Median and working set passed the CLI checks. CPU and p95 remained over
 the 1.5 ms and 3 ms targets. This run excludes the detail-only clock query.
+
+## 2026-12-22 · Taskbar Widgets protocol
+
+Release build next to Barograph 0.4.1, two monitors at 100% scaling, one-second
+interval, detail windows closed. StatLine was the app that measures the taskbar.
+Cycle counters over 35 seconds: the protocol thread took 0.08% of one core and
+the whole process 0.39%. The build without it took 0.35% over 25 seconds.
+Working set went from 78.4 to 88.5 MB, private memory from 83.7 to 85.2 MB,
+handles from 460 to 510 and threads from 18 to 21. UI Automation is loaded on the
+first measure. CPU used by Explorer was not measured.
