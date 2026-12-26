@@ -78,3 +78,25 @@ this first.
   `TrayNotifyWnd`, the anchor falls back to a conservative right-edge band.
 - Tier 2 costs one `SetWindowPos(HWND_TOPMOST)` per second; measured cost is noise
   compared with the sampling thread.
+
+## 2026-12-26 · Measuring space and routing input
+
+On Windows 11 the end of ReBarWindow32 was at 451 px but XAML app buttons
+extended to 583 px. For centered, left-preferred and crowded layouts use a
+[separate MTA worker](https://learn.microsoft.com/en-us/windows/win32/winauto/uiauto-threading)
+to batch UI Automation control types and bounds. Only screen rectangles leave
+the worker. Accept results for the current shell and geometry only. A single
+in-flight request bounds resource use even with a stalled Explorer. Cache
+for 20 seconds, retry empty results after 5 seconds and refresh on geometry
+changes. With left-aligned Start and ample clearance next to the tray, the
+ordinary right placement bypasses UI Automation entirely.
+
+Free intervals exclude control bounds and the tray, plus 4 DIP margins.
+Fit to the preferred side, then the other side if needed. Keep up to 8 DIP
+of slack before returning to avoid toggling near a width boundary. Unusable
+layouts fall back to the tray. This includes vertical bars and heights under
+26 DIP. A stale shell layout can persist until the next sample or cache check.
+
+Windows routes clicks through fully transparent [layered window pixels](https://learn.microsoft.com/en-us/windows/win32/winmsg/window-features#layered-windows).
+The layer now has an alpha floor of 1/255. Each gap is split between the
+two adjacent targets. Click, hover and flyout anchoring share painted bounds.

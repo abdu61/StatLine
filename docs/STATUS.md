@@ -26,7 +26,7 @@ only runs while one of those surfaces is open.
 
 ```
 strip hosted by Shell_TrayWnd (tier 1)
-strip 268x42 at (1354,1028) presented=true tier=child
+strip 232x40 at (1449,1036) presented=true tier=child
 detail sampling on
 ```
 
@@ -36,12 +36,11 @@ detail sampling on
   segment, right-click menu, parented into the taskbar (`WS_CHILD`), `WM_MOUSEACTIVATE`
   suppressed, hides for fullscreen and a hidden taskbar, recreates after an Explorer
   restart via the app message window. Topmost popup remains as an automatic fallback.
-  Network leads so its varying rate text changes the strip's left edge instead of
-  shifting the other segments. Rates use three significant digits with a reserved
-  segment width, so neither digits nor units move the strip. Placement reads
-  `TaskbarAl`: **Right** anchors to the tray; **Left** uses the far-left free area on a
-  centred taskbar, or the space after the app-button group when the taskbar is
-  left-aligned (so it never overlays Start or the app buttons).
+  The widget uses fixed slots, continuous hit regions and two densities.
+  It measures control bounds where needed, tries both sides of centered Start,
+  then shortens rates and reduces the visible set to fit. Tray access remains
+  when no reading fits. The next frame restores the user's selection when
+  there is room. See [M3](status/M3-strip.md) for the live checks.
 - **Flyout**: opens on strip click, toggles closed on a second click, closes on Esc or
   focus loss. A segment click shows only that module — CPU with per-core bars and the
   CPU process table, Memory with commit/cache and top memory apps, Disk with volumes,

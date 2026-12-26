@@ -8,7 +8,8 @@ use statline_render::{Align, Palette, Surface, TextEngine, TextStyle, space};
 pub struct StripMetrics {
     pub width: f32,
     pub height: f32,
-    /// Left edge and width of each segment, in physical pixels.
+    /// Left edge and width of each touch target, including half the gap to
+    /// its neighbours, in physical pixels.
     pub segments: Vec<(f32, f32)>,
     /// Measured width of each segment's widest string, in physical pixels.
     /// Carried out of [`measure`] so [`render`] does not measure twice.
@@ -16,7 +17,7 @@ pub struct StripMetrics {
 }
 
 fn label_style(scale: f32) -> TextStyle {
-    TextStyle::new(8.5 * scale, true, Align::Center)
+    TextStyle::new(9.0 * scale, true, Align::Center)
 }
 
 fn value_style(scale: f32) -> TextStyle {
@@ -24,12 +25,17 @@ fn value_style(scale: f32) -> TextStyle {
 }
 
 fn stacked_style(scale: f32) -> TextStyle {
-    TextStyle::new(9.5 * scale, true, Align::Left)
+    TextStyle::new(10.0 * scale, true, Align::Left)
 }
 
-fn segment_widths(text: &mut TextEngine, segments: &[Segment], scale: f32) -> Vec<f32> {
-    let padding = space::XS * scale;
-    let min_width = 36.0 * scale;
+fn segment_widths(
+    text: &mut TextEngine,
+    segments: &[Segment],
+    scale: f32,
+    compact: bool,
+) -> Vec<f32> {
+    let padding = if compact { space::XXS } else { space::XS } * scale;
+    let min_width = if compact { 32.0 } else { 40.0 } * scale;
 
     segments
         .iter()
@@ -44,14 +50,14 @@ fn segment_widths(text: &mut TextEngine, segments: &[Segment], scale: f32) -> Ve
             let widest = text
                 .measure(segment.width_sample, style)
                 .max(text.measure(segment.label, label_style(scale)));
-            (widest + padding * 2.0).max(min_width)
+            (widest + padding * 2.0).max(min_width).ceil()
         })
         .collect()
 }
 
 /// Compute the strip size without drawing.
 pub fn measure(text: &mut TextEngine, segments: &[Segment], scale: f32) -> StripMetrics {
-    let widths = segment_widths(text, segments, scale);
+    let widths = segment_widths(text, segments, scale, false);
     StripMetrics {
         width: total_width(&widths, scale),
         height: 0.0,
@@ -60,17 +66,69 @@ pub fn measure(text: &mut TextEngine, segments: &[Segment], scale: f32) -> Strip
     }
 }
 
+/// Fit a fresh frame to the free space between Explorer controls. Only this
+/// frame is shortened. A later frame can recover every configured slot.
+pub fn fit(
+    text: &mut TextEngine,
+    segments: &mut Vec<Segment>,
+    scale: f32,
+    available: i32,
+    compact: bool,
+) -> StripMetrics {
+    if segments.is_empty() || available <= 0 {
+        segments.clear();
+        return StripMetrics::default();
+    }
+    let available = available as f32;
+    if !compact {
+        let full = measure(text, segments, scale);
+        if full.width <= available {
+            return full;
+        }
+    }
+
+    for segment in segments.iter_mut() {
+        segment.compact_rate();
+    }
+    let mut widths = segment_widths(text, segments, scale, true);
+    let mut width = total_width(&widths, scale);
+    // Reject slots which wouldn't fit on their own first. For example,
+    // keep a lone disk when an adjacent network slot is too wide.
+    while width > available {
+        let remove = widths.iter().position(|&w| w > available).or_else(|| {
+            segments
+                .iter()
+                .enumerate()
+                .min_by_key(|(_, segment)| match segment.label {
+                    "DISK" => 0,
+                    "" => 1,
+                    "GPU" => 2,
+                    "MEM" => 3,
+                    _ => 4,
+                })
+                .map(|(index, _)| index)
+        });
+        let Some(index) = remove else {
+            break;
+        };
+        widths.remove(index);
+        segments.remove(index);
+        width = total_width(&widths, scale);
+    }
+    StripMetrics {
+        width,
+        widths,
+        ..Default::default()
+    }
+}
+
+fn gap(scale: f32) -> f32 {
+    (space::XXS * scale).round()
+}
+
 /// Total strip width for per-segment widths, including the gaps between them.
 fn total_width(widths: &[f32], scale: f32) -> f32 {
-    let gap = space::XXS * scale;
-    let mut total = 0.0;
-    for width in widths {
-        total += width + gap;
-    }
-    if total > 0.0 {
-        total -= gap;
-    }
-    total.max(1.0)
+    widths.iter().sum::<f32>() + widths.len().saturating_sub(1) as f32 * gap(scale)
 }
 
 /// Everything one strip frame needs to draw.
@@ -104,62 +162,73 @@ pub fn render(
         scale,
         height,
     } = *frame;
-    let padding = space::XS * scale;
-    let gap = space::XXS * scale;
+    let gap = gap(scale);
     let width = total_width(widths, scale);
 
-    surface.begin(palette.strip_background);
+    // Windows sends clicks straight through alpha-zero pixels of a layered
+    // window. Even the corners and the inter-slot gaps need nonzero alpha.
+    let background = palette.strip_background;
+    surface.begin(background.with_alpha(background.a.max(1)));
 
-    let meter_height = (2.0 * scale).max(1.0);
+    let short = height < 30.0 * scale;
+    let meter_height = (2.0 * scale).round().max(1.0);
+    let mut label = label_style(scale);
+    let mut value = value_style(scale);
+    if short {
+        label.size = 8.5 * scale;
+        value.size = 11.0 * scale;
+    }
     let mut rects = Vec::with_capacity(segments.len());
     let mut x = 0.0;
+    let mut target_left = 0.0;
 
     for (index, (segment, segment_width)) in segments.iter().zip(widths.iter().copied()).enumerate()
     {
-        if hovered == Some(index) {
-            surface.fill_round_rect(
-                x,
-                0.0,
-                segment_width,
-                height,
-                8.0 * scale,
-                palette.accent_for(0.16),
-            );
-        }
-
-        let left = x + padding;
-        let content = segment_width - padding * 2.0;
+        let plate = if hovered == Some(index) {
+            palette.accent_for(0.20)
+        } else {
+            palette.hover.scaled_alpha(0.55)
+        };
+        surface.fill_round_rect(x, 0.0, segment_width, height, 8.0 * scale, plate);
 
         if let Some(extra) = segment.extra.as_ref() {
             // Stacked segment: two values, no label, no meter.
             let style = stacked_style(scale);
-            let line_height = height * 0.42;
+            let padding = if segment.width_sample == crate::strip::RATE_SAMPLE_COMPACT {
+                space::XXS
+            } else {
+                space::XS
+            } * scale;
+            let left = x + padding;
+            let content = segment_width - padding * 2.0;
+            let line_height = (height / 2.0).min(15.0 * scale);
+            let top = height / 2.0 - line_height;
             let _ = text.draw(
                 surface,
                 &segment.value,
-                (left, height * 0.085, content, line_height),
+                (left, top, content, line_height),
                 style,
                 palette.text_primary,
             );
             let _ = text.draw(
                 surface,
                 extra,
-                (left, height * 0.49, content, line_height),
+                (left, height / 2.0, content, line_height),
                 style,
                 palette.text_primary,
             );
         } else {
-            let label_height = height * 0.36;
-            let value_height = height * 0.48;
-            let label_top = height * 0.025;
-            let value_top = height * 0.33;
-            let meter_top = height - meter_height - height * 0.065;
+            // Centre the two text baselines as a unit. A shorter taskbar
+            // drops the decorative meter before squeezing either text line.
+            let label_top = ((height - if short { 26.0 } else { 31.0 } * scale) / 2.0).max(0.0);
+            let value_top = label_top + if short { 10.0 } else { 11.0 } * scale;
+            let meter_top = (height - meter_height - 2.0 * scale).round();
 
             let _ = text.draw(
                 surface,
                 segment.label,
-                (left, label_top, content, label_height),
-                label_style(scale),
+                (x, label_top, segment_width, 13.0 * scale),
+                label,
                 palette.text_muted,
             );
             let tone = segment
@@ -169,12 +238,14 @@ pub fn render(
             let _ = text.draw(
                 surface,
                 &segment.value,
-                (left, value_top, content, value_height),
-                value_style(scale),
+                (x, value_top, segment_width, 17.0 * scale),
+                value,
                 tone,
             );
 
-            if let Some(percent) = segment.percent {
+            if let Some(percent) = segment.percent.filter(|_| !short) {
+                let left = x + space::XS * scale;
+                let content = segment_width - 2.0 * space::XS * scale;
                 let meter_tone = if segment.critical > 0.0 && percent >= segment.critical {
                     palette.critical
                 } else if segment.warn > 0.0 && percent >= segment.warn {
@@ -204,7 +275,15 @@ pub fn render(
             }
         }
 
-        rects.push((x, segment_width));
+        // Split odd gaps deterministically. The next target begins exactly
+        // where this one ends, with no overlaps or dead pixels at any DPI.
+        let target_right = if index + 1 == segments.len() {
+            width.ceil()
+        } else {
+            (x + segment_width + gap * 0.5).round()
+        };
+        rects.push((target_left, target_right - target_left));
+        target_left = target_right;
         x += segment_width + gap;
     }
 
@@ -242,6 +321,103 @@ mod tests {
     #[test]
     fn empty_rects_hit_nothing() {
         assert_eq!(hit_test(&[], 5.0), None);
+    }
+
+    fn all_slots() -> Vec<Segment> {
+        crate::strip::live_segments(
+            &statline_core::Snapshot::default(),
+            statline_core::units::UnitSystem::Binary,
+            Default::default(),
+            Some(&["GPU", "Memory", "CPU", "Disk", "Network"]),
+        )
+    }
+
+    #[test]
+    fn fit_is_bounded_keeps_custom_order_and_prioritizes_cpu() {
+        let mut text = TextEngine::new().expect("DirectWrite");
+        for scale in [1.0, 1.25, 1.5, 1.75, 2.0] {
+            let full = measure(&mut text, &all_slots(), scale);
+            let compact = fit(&mut text, &mut all_slots(), scale, i32::MAX, true);
+            assert!(compact.width < full.width);
+            for available in [-1, 0, 20, 33, 52, 70, 88, 107, 145, 220, 240, 300, 640] {
+                let mut slots = all_slots();
+                let metrics = fit(&mut text, &mut slots, scale, available, false);
+                assert!(metrics.width <= available.max(0) as f32);
+                assert_eq!(metrics.widths.len(), slots.len());
+                let labels = slots.iter().map(|s| s.label).collect::<Vec<_>>();
+                assert!(matches!(
+                    labels.as_slice(),
+                    [] | ["CPU"]
+                        | ["MEM", "CPU"]
+                        | ["GPU", "MEM", "CPU"]
+                        | ["GPU", "MEM", "CPU", ""]
+                        | ["GPU", "MEM", "CPU", "DISK", ""]
+                ));
+                if available as f32 >= full.width {
+                    assert_eq!(metrics.widths, full.widths);
+                } else if available as f32 >= compact.width {
+                    assert_eq!(metrics.widths, compact.widths);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn keep_an_enabled_slot_if_even_the_compact_network_is_too_wide() {
+        let mut text = TextEngine::new().expect("DirectWrite");
+        let mut slots = all_slots().split_off(3);
+        fit(&mut text, &mut slots, 1.0, 34, false);
+        assert_eq!(slots.len(), 1);
+        assert_eq!(slots[0].label, "DISK");
+    }
+
+    #[test]
+    fn every_pixel_accepts_clicks_and_every_column_has_one_target() {
+        let mut renderer = statline_render::Renderer::new().expect("Direct2D");
+        for dark in [false, true] {
+            let palette = Palette::for_theme(dark, statline_render::Color::rgb(0, 88, 180));
+            for (scale, compact) in [(1.0, true), (1.25, false), (1.5, true), (2.0, false)] {
+                let mut slots = all_slots();
+                let size = fit(&mut renderer.text, &mut slots, scale, 600, compact);
+                let height = (if compact { 26.0 } else { 40.0 } * scale).round();
+                let mut surface = renderer
+                    .surface(size.width as u32, height as u32)
+                    .expect("surface");
+                let drawn = render(
+                    &mut surface,
+                    &mut renderer.text,
+                    &palette,
+                    &Frame {
+                        segments: &slots,
+                        widths: &size.widths,
+                        scale,
+                        height,
+                        hovered: Some(1),
+                    },
+                );
+                assert!(
+                    surface
+                        .pixels_rgba()
+                        .chunks_exact(4)
+                        .all(|pixel| pixel[3] > 0)
+                );
+                assert_eq!(drawn.width, size.width);
+                assert_eq!(drawn.segments.len(), slots.len());
+                for x in 0..surface.width() {
+                    let x = x as f32;
+                    assert!(hit_test(&drawn.segments, x).is_some());
+                    assert_eq!(
+                        drawn
+                            .segments
+                            .iter()
+                            .filter(|&&(l, w)| x >= l && x < l + w)
+                            .count(),
+                        1
+                    );
+                }
+                assert!(hit_test(&drawn.segments, drawn.width).is_none());
+            }
+        }
     }
 
     #[test]

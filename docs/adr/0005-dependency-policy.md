@@ -44,3 +44,12 @@ The optimized GUI executable is 817,152 bytes on the release test machine.
 2. `cargo deny check` — license + duplicate versions + advisories.
 3. Add the row above, with the reason.
 4. If it is a framework or a runtime, write a short ADR instead of a table row.
+
+## 2026-12-26 · Taskbar control bounds
+
+Enabled the `Win32_UI_Accessibility` feature of the existing `windows` crate
+(MIT or Apache-2.0). This adds bindings for Windows UI Automation with no
+new runtime distribution or Cargo packages. Explorer's proxy window omitted
+132 pixels of app buttons on the reference Windows 11 machine. The complete
+0.3.0 build with Rust 1.100.1 is 900,608 bytes, up from 823,296 bytes in 0.2.1.
+That delta includes hardware identification and all UI changes.

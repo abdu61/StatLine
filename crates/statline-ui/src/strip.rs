@@ -10,6 +10,7 @@ use statline_core::units::{UnitSystem, format_percent, format_rate_short};
 /// "12.4 MiB/s" must occupy the same slot.
 const RATE_SAMPLE_BINARY: &str = "\u{2193} 99.9 MiB/s";
 const RATE_SAMPLE_DECIMAL: &str = "\u{2193} 99.9 MB/s";
+pub(crate) const RATE_SAMPLE_COMPACT: &str = "↓ 99.9M";
 
 /// One readout in the strip.
 #[derive(Debug, Clone, PartialEq)]
@@ -31,6 +32,26 @@ pub struct Segment {
 }
 
 impl Segment {
+    /// Keep the same units and significant digits as the tooltip. Only trim
+    /// the suffix, e.g. "↓ 1.24 MiB/s" becomes "↓ 1.24M".
+    pub(crate) fn compact_rate(&mut self) {
+        fn shorten(line: &mut String) {
+            let Some((number, unit)) = line.rsplit_once(' ') else {
+                return;
+            };
+            if let Some(prefix) = unit.strip_suffix("/s").and_then(|s| s.chars().next()) {
+                line.truncate(number.len());
+                line.push(prefix);
+            }
+        }
+
+        if let Some(extra) = &mut self.extra {
+            shorten(&mut self.value);
+            shorten(extra);
+            self.width_sample = RATE_SAMPLE_COMPACT;
+        }
+    }
+
     fn new(label: &'static str, value: String, percent: Option<f32>) -> Self {
         // Same thresholds as the flyout: CPU and memory saturate around 95 %,
         // while a GPU or disk can sit at 97 % and still be healthy, so those two
@@ -102,45 +123,85 @@ pub fn segments_ordered(
     visible: VisibleModules,
     order: Option<&[&str]>,
 ) -> Vec<Segment> {
-    let mut segments = Vec::new();
-    let sequence: Vec<&str> = match order {
-        Some(list) if !list.is_empty() => list.to_vec(),
-        _ => DEFAULT_ORDER.to_vec(),
-    };
+    build_segments(snapshot, units, visible, order, false)
+}
 
-    for name in sequence {
-        match name {
-            "Network" if visible.network => push_network(&mut segments, snapshot, units),
-            "CPU" if visible.cpu => push_cpu(&mut segments, snapshot),
-            "Memory" if visible.memory => push_memory(&mut segments, snapshot),
-            "GPU" if visible.gpu => push_gpu(&mut segments, snapshot),
-            "Disk" if visible.disk => push_disk(&mut segments, snapshot),
-            _ => {}
+/// Reserve the user's enabled positions even while a counter warms up, a
+/// driver resets, or a provider temporarily fails. No invented zero readings.
+pub fn live_segments(
+    snapshot: &Snapshot,
+    units: UnitSystem,
+    visible: VisibleModules,
+    order: Option<&[&str]>,
+) -> Vec<Segment> {
+    build_segments(snapshot, units, visible, order, true)
+}
+
+/// Default sequence. Custom orders may omit slots or include a duplicate.
+pub const DEFAULT_ORDER: [&str; 5] = ["Network", "CPU", "Memory", "GPU", "Disk"];
+
+fn build_segments(
+    snapshot: &Snapshot,
+    units: UnitSystem,
+    mut visible: VisibleModules,
+    order: Option<&[&str]>,
+    reserve: bool,
+) -> Vec<Segment> {
+    let mut segments = Vec::with_capacity(DEFAULT_ORDER.len());
+    // Consume the local visibility flags once. Following a partial custom
+    // order with the defaults then fills any missing slots in a stable order.
+    for &name in order.unwrap_or_default().iter().chain(&DEFAULT_ORDER) {
+        let (label, enabled, percent) = match name {
+            "Network" => {
+                if std::mem::take(&mut visible.network) && (reserve || snapshot.network.is_some()) {
+                    segments.push(network_segment(snapshot, units));
+                }
+                continue;
+            }
+            "CPU" => (
+                "CPU",
+                &mut visible.cpu,
+                snapshot.cpu.as_ref().map(|s| s.total_percent),
+            ),
+            "Memory" => (
+                "MEM",
+                &mut visible.memory,
+                snapshot.memory.as_ref().map(|s| s.percent()),
+            ),
+            "GPU" => (
+                "GPU",
+                &mut visible.gpu,
+                snapshot.gpu.as_ref().and_then(|s| s.utilization_percent),
+            ),
+            "Disk" => (
+                "DISK",
+                &mut visible.disk,
+                snapshot.disk.as_ref().map(|s| s.busy_percent),
+            ),
+            _ => continue,
+        };
+        if std::mem::take(enabled)
+            && (reserve || percent.is_some() || (label == "GPU" && snapshot.gpu.is_some()))
+        {
+            let value = percent.map(format_percent).unwrap_or_else(|| "—".into());
+            segments.push(Segment::new(label, value, percent));
         }
     }
-
     segments
 }
 
-/// Order used when settings say nothing: network first, for the reason above.
-pub const DEFAULT_ORDER: [&str; 5] = ["Network", "CPU", "Memory", "GPU", "Disk"];
-
-fn push_network(segments: &mut Vec<Segment>, snapshot: &Snapshot, units: UnitSystem) {
-    let Some(network) = snapshot.network.as_ref() else {
-        return;
-    };
-    // Two stacked lines, no label: the arrows say which direction is which, and
-    // dropping the label keeps the segment narrow.
-    segments.push(Segment {
-        label: "",
-        value: format!(
-            "\u{2193} {}",
-            format_rate_short(network.rx_bytes_per_sec, units)
+fn network_segment(snapshot: &Snapshot, units: UnitSystem) -> Segment {
+    let (value, extra) = match snapshot.network.as_ref() {
+        Some(network) => (
+            format!("↓ {}", format_rate_short(network.rx_bytes_per_sec, units)),
+            format!("↑ {}", format_rate_short(network.tx_bytes_per_sec, units)),
         ),
-        extra: Some(format!(
-            "\u{2191} {}",
-            format_rate_short(network.tx_bytes_per_sec, units)
-        )),
+        None => ("↓ —".into(), "↑ —".into()),
+    };
+    Segment {
+        label: "",
+        value,
+        extra: Some(extra),
         percent: None,
         warn: 0.0,
         critical: 0.0,
@@ -148,45 +209,6 @@ fn push_network(segments: &mut Vec<Segment>, snapshot: &Snapshot, units: UnitSys
             UnitSystem::Binary => RATE_SAMPLE_BINARY,
             UnitSystem::Decimal => RATE_SAMPLE_DECIMAL,
         },
-    });
-}
-
-fn push_cpu(segments: &mut Vec<Segment>, snapshot: &Snapshot) {
-    if let Some(cpu) = snapshot.cpu.as_ref() {
-        segments.push(Segment::new(
-            "CPU",
-            format_percent(cpu.total_percent),
-            Some(cpu.total_percent),
-        ));
-    }
-}
-
-fn push_memory(segments: &mut Vec<Segment>, snapshot: &Snapshot) {
-    if let Some(memory) = snapshot.memory.as_ref() {
-        let percent = memory.percent();
-        segments.push(Segment::new("MEM", format_percent(percent), Some(percent)));
-    }
-}
-
-fn push_gpu(segments: &mut Vec<Segment>, snapshot: &Snapshot) {
-    if let Some(gpu) = snapshot.gpu.as_ref() {
-        segments.push(Segment::new(
-            "GPU",
-            gpu.utilization_percent
-                .map(format_percent)
-                .unwrap_or_else(|| "—".into()),
-            gpu.utilization_percent,
-        ));
-    }
-}
-
-fn push_disk(segments: &mut Vec<Segment>, snapshot: &Snapshot) {
-    if let Some(disk) = snapshot.disk.as_ref() {
-        segments.push(Segment::new(
-            "DISK",
-            format_percent(disk.busy_percent),
-            Some(disk.busy_percent),
-        ));
     }
 }
 
@@ -395,6 +417,50 @@ mod tests {
     #[test]
     fn empty_snapshot_produces_no_segments() {
         assert!(segments(&Snapshot::default()).is_empty());
+    }
+
+    #[test]
+    fn live_slots_survive_missing_providers_without_revealing_hidden_modules() {
+        let slots = live_segments(
+            &Snapshot::default(),
+            UnitSystem::Binary,
+            VisibleModules {
+                disk: false,
+                ..Default::default()
+            },
+            Some(&["GPU", "GPU", "Disk", "Network"]),
+        );
+        assert_eq!(
+            slots.iter().map(|s| s.label).collect::<Vec<_>>(),
+            ["GPU", "", "CPU", "MEM"]
+        );
+        assert!(
+            slots
+                .iter()
+                .all(|s| s.percent.is_none() && s.value.ends_with('—'))
+        );
+        assert_eq!(slots[1].extra.as_deref(), Some("↑ —"));
+    }
+
+    #[test]
+    fn short_rates_keep_both_directions_and_the_selected_unit_system() {
+        let snapshot = Snapshot {
+            network: Some(NetworkSample {
+                rx_bytes_per_sec: 1_240_000.0,
+                tx_bytes_per_sec: 512.0,
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        for (units, expected) in [
+            (UnitSystem::Binary, "↓ 1.18M"),
+            (UnitSystem::Decimal, "↓ 1.24M"),
+        ] {
+            let mut net = network_segment(&snapshot, units);
+            net.compact_rate();
+            assert_eq!(net.value, expected);
+            assert_eq!(net.extra.as_deref(), Some("↑ 512B"));
+        }
     }
 
     #[test]

@@ -99,3 +99,20 @@ and drops its rate baseline when closed. Across 200 release iterations on
 the eight-core test machine the extra query averaged 249 µs of wall time.
 The strip-only sampler keeps the existing power information call and avoids
 cloning the returned vector. No timer or background thread was added.
+
+## 2026-12-26 · Control bounds and hardware identification
+
+UI Automation can load extra Windows components and block waiting on
+Explorer. Use a single short-lived worker only when the placement needs it,
+with cached, batched bounds. On a left-aligned bar with ample room at the
+tray, right placement does no UI Automation work. This was the layout
+used for idle measurement. The cost for a continually crowded centered
+taskbar still needs a separate measurement.
+
+CPU topology is discovered once. DXGI uses the existing minute refresh,
+vendor queries use the existing three-second cadence, and idle GPU
+instances need decoding only until all known adapter IDs have been seen.
+The 300-sample run used 1.615 ms of process CPU per tick, matching the
+previous recorded mean. The wall-time tail grew under compilation load.
+See the [performance log](../ops/perf-log.md) for measurements. The CPU
+and memory goals remain unchanged.

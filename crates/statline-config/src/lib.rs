@@ -237,8 +237,8 @@ impl Density {
     /// makes it taller.
     pub fn inset(self) -> f32 {
         match self {
-            Self::Comfortable => 14.0,
-            Self::Compact => 6.0,
+            Self::Comfortable => 8.0,
+            Self::Compact => 14.0,
         }
     }
 }
@@ -516,7 +516,7 @@ mod tests {
     #[test]
     fn density_changes_the_strip_inset() {
         // A smaller inset leaves the strip taller.
-        assert!(Density::Compact.inset() < Density::Comfortable.inset());
+        assert!(Density::Compact.inset() > Density::Comfortable.inset());
         assert_eq!(Density::default(), Density::Comfortable);
         assert_eq!(Density::Comfortable.next(), Density::Compact);
         assert_eq!(Density::Compact.next(), Density::Comfortable);

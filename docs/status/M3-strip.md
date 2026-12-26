@@ -2,6 +2,21 @@
 
 **Status:** complete for v1 · strip is a parented child of `Shell_TrayWnd` (tier 1)
 
+## 2026-12-26 · Layout and input
+
+- Tested centered and left-aligned app groups, Widgets, tray expansion,
+  fractional DPI, negative origins, unavailable bounds and vertical bars
+  with synthetic geometry. Very short, vertical and full bars use the tray.
+- On the live 1920 × 1080 desktop with left-aligned Start, UI Automation
+  detected 19 buttons and the last app ended at x=583. The ReBar proxy
+  ended at 451. Verified Compact on the left and Comfortable on the right.
+- Before the fix, 152 of 864 sampled points hit the widget. After the fix
+  `WindowFromPoint` returned the strip at all 9,280 pixels of the 232 × 40
+  child. Press/release pairs on the upper edge opened all five matching
+  flyouts. A cross-metric drag opened none. The Dashboard command also opened.
+- Inspected real taskbar captures and synthetic previews at 26–40 DIP.
+  Physical centered Start and multi-monitor tests remain outstanding.
+
 ## Done
 
 - [x] `Shell_TrayWnd` / `TrayNotifyWnd` discovery, DPI from the taskbar

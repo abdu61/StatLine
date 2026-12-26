@@ -1,6 +1,12 @@
 # M2 — render foundation
 
-**Status:** not started
+**Status:** in progress · Direct2D strip and snapshot rendering are live
+
+## 2026-12-26 · Strip rendering
+
+The live widget and snapshots share static widths, 8 DIP rounded segments,
+compact rate labels, and the short-bar layout. Tests check nonzero alpha
+on Direct2D surfaces and contiguous hit areas at four display scales.
 
 ## Goal
 

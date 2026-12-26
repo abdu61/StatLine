@@ -12,22 +12,22 @@ The strip is the product. Everything else is optional depth.
 └──────────────┴────────┴────────┴────────┴────────┘
 ```
 
-- Network is **first** on purpose. The strip is right-anchored to the tray, so the only
-  variable-width segment changes the strip's left edge; CPU/MEM/GPU/DISK keep their
-  screen positions instead of shifting sideways when the rate text changes.
-- Height follows the density setting, inset by 14 or 6 DIP in total and vertically centred.
-- Horizontal padding 4 DIP per segment with a 2 DIP gap.
-- Minimum segment width 36 DIP. Measure the widest sample with the actual font.
+- Network goes first by default. Reserve fixed slots based on the widest sample
+  for each type so a reading or an unavailable provider cannot shift the others.
+- Comfortable uses an 8 DIP vertical inset and Compact uses 14 DIP. Both shrink
+  the inset for short bars and cap the strip at 40 DIP. Below 26 DIP use the tray.
+- Horizontal padding is 4 DIP or 2 DIP in Compact. Minimum widths are 40 and 32 DIP
+  respectively. Split the 2 DIP gap between adjacent targets.
 - Hover uses an 8 DIP corner radius.
 
 ## Typography (Segoe UI Variable, DirectWrite)
 
 | Element | Size / weight | Colour |
 |---|---|---|
-| Label ("CPU") | 8.5 DIP, semibold, centred | muted |
+| Label ("CPU") | 9 DIP, semibold, centred | muted |
 | Value ("23%") | 12 dip, semibold, tabular figures | primary text |
 | Unit ("/s") | 9 dip, regular | muted |
-| Net row | 9.5 DIP semibold for ↓/↑ values | primary |
+| Net row | 10 DIP semibold for ↓/↑ values | primary |
 
 Numeric values use tabular figures so digits do not jitter between frames.
 
@@ -54,7 +54,7 @@ Numeric values use tabular figures so digits do not jitter between frames.
 |---|---|
 | Hover | segment background at 16% accent colour, 8 DIP radius |
 | Pressed | 12 % |
-| Unavailable module | row omitted entirely (never a zero or a dash) |
+| Unavailable module | an em dash keeps enabled targets in position |
 | Paused | strip keeps last values at 40 % opacity, tooltip says "Paused" |
 | Drain mode (`critical` threshold crossed) | value + meter animate once to the critical colour, then hold |
 
@@ -63,7 +63,8 @@ Numeric values use tabular figures so digits do not jitter between frames.
 - Left click on a segment → the flyout opens focused on that module: only its card,
   its detail rows (per-core bars, volumes, adapters), plus System and Battery. CPU,
   GPU and Memory show the matching process table. Click another segment to switch.
-- Left click on the strip background → flyout opens with every module.
+- A click includes the surrounding padding and half of each gap. Press and
+  release must refer to the same visible metric.
 - Right click opens the same menu as the tray icon. Dashboard opens or restores
   the overview. The top-level message window owns both menus, including when
   Explorer hosts the strip as a child window.
@@ -79,8 +80,11 @@ segment_width = padding*2 + max(label_width, value_width + unit_width, meter_min
 strip_width   = sum(segment_width) + gaps
 ```
 
-If `strip_width` exceeds available space, degrade in this order: hide labels → hide
-meters → hide DISK → hide NET → tray-only.
+Use the preferred side in the space left by app buttons, system controls and
+the tray. With centered Start try both sides. When the strip would overlap,
+shrink padding, abbreviate rates, then temporarily remove disk, network, GPU
+and memory as necessary. Preserve order and restore automatically. When no
+reading fits, keep the tray menu and Dashboard available.
 
 ## Accessibility
 

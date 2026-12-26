@@ -57,6 +57,8 @@ pub struct Host {
     user_hidden: bool,
     paused: bool,
     hovered: Option<usize>,
+    pressed: Option<flyout::Focus>,
+    buttons: taskbar::ButtonProbe,
     segment_rects: Vec<(f32, f32)>,
     tracking_leave: bool,
     flyout: Flyout,
@@ -122,6 +124,8 @@ impl Host {
             user_hidden: false,
             paused: false,
             hovered: None,
+            pressed: None,
+            buttons: taskbar::ButtonProbe::default(),
             segment_rects: Vec::new(),
             tracking_leave: false,
             flyout: Flyout::new(palette, scale),
@@ -172,6 +176,21 @@ impl Host {
 
     fn tick_inner(&mut self, trace: bool) {
         self.sync_details();
+        let snapshot: std::sync::Arc<Snapshot> = self.sampler.snapshot();
+        if snapshot.taken_at.is_none() {
+            self.set_visible(false);
+            return;
+        }
+        self.flyout.record(&snapshot);
+        self.dashboard
+            .refresh(&mut self.renderer, &snapshot, self.flyout.history());
+        let mut segments =
+            strip::live_segments(&snapshot, self.units, self.modules, Some(&self.order));
+        self.update_tray_tooltip(&segments);
+        if segments.is_empty() || self.user_hidden {
+            self.set_visible(false);
+            return;
+        }
         let Some(geometry) = self.refresh_geometry() else {
             self.set_visible(false);
             return;
@@ -184,43 +203,78 @@ impl Host {
         if (scale - self.scale).abs() > 0.001 {
             log::info!("strip scale {:.2} -> {:.2}", self.scale, scale);
             self.scale = scale;
-            self.height = strip_height(geometry.height() as f32, scale, self.inset);
+
             self.surface = None;
             self.flyout.set_scale(scale);
             self.dashboard.set_scale(scale);
         }
 
-        // Hide for anything that owns the screen: fullscreen games, video,
-        // presentation mode, or an auto-hidden taskbar.
-        let should_hide = self.fullscreen_holder();
-        self.set_visible(!should_hide && !self.user_hidden);
-        if should_hide {
+        self.height = strip_height(geometry.height() as f32, scale, self.inset);
+        if self.fullscreen_holder() {
+            self.set_visible(false);
             return;
         }
-
-        let snapshot: std::sync::Arc<Snapshot> = self.sampler.snapshot();
-        // The sampler publishes its first frame a moment after start; drawing an
-        // empty snapshot would size the strip to a single pixel.
-        if snapshot.taken_at.is_none() {
+        let compact = self.inset == Density::Compact.inset();
+        let mut measured = if compact {
+            render::fit(
+                &mut self.renderer.text,
+                &mut segments,
+                scale,
+                i32::MAX,
+                true,
+            )
+        } else {
+            render::measure(&mut self.renderer.text, &segments, scale)
+        };
+        let Some(slot) = self.buttons.slot(
+            geometry,
+            self.placement,
+            measured.width.ceil() as i32,
+            self.last_rect,
+            self.hwnd,
+        ) else {
+            self.set_visible(false);
+            return;
+        };
+        if measured.width.ceil() as i32 > slot.width() {
+            measured = render::fit(
+                &mut self.renderer.text,
+                &mut segments,
+                scale,
+                slot.width(),
+                true,
+            );
+        }
+        let width = measured.width.ceil();
+        if segments.is_empty() || width as i32 > slot.width() {
+            self.set_visible(false);
             return;
         }
-
-        let segments =
-            strip::segments_ordered(&snapshot, self.units, self.modules, Some(&self.order));
-        let measured = render::measure(&mut self.renderer.text, &segments, self.scale);
-        let width = measured.width.ceil().max(1.0);
 
         let size_changed = self
             .surface
             .as_ref()
-            .map(|surface| surface.width() as f32 != width)
+            .map(|surface| {
+                surface.width() as f32 != width || surface.height() as f32 != self.height
+            })
             .unwrap_or(true);
+
+        if size_changed
+            || !segments
+                .iter()
+                .map(|s| s.label)
+                .eq(self.painted_segments.iter().map(|s| s.label))
+        {
+            self.hovered = None;
+            self.pressed = None;
+        }
 
         if size_changed {
             match self.renderer.surface(width as u32, self.height as u32) {
                 Ok(surface) => self.surface = Some(surface),
                 Err(error) => {
                     log::error!("could not allocate strip surface: {error}");
+                    self.set_visible(false);
                     return;
                 }
             }
@@ -259,13 +313,17 @@ impl Host {
             self.painted_segments.clone_from(&segments);
         }
 
-        self.flyout.record(&snapshot);
-        self.dashboard
-            .refresh(&mut self.renderer, &snapshot, self.flyout.history());
-        self.update_tray_tooltip(&segments);
-
-        let padding = (4.0 * self.scale) as i32;
-        let screen_left = geometry.strip_left_for(width as i32, padding, self.placement);
+        // When forced across the centred app group, pin to the outer edge
+        // so app launches don't continually move the on-screen targets.
+        let middle = geometry.rect.left + (geometry.rect.right - geometry.rect.left) / 2;
+        let edge = if geometry.centered && slot.right <= middle {
+            taskbar::Placement::Left
+        } else if geometry.centered && slot.left >= middle {
+            taskbar::Placement::Right
+        } else {
+            self.placement
+        };
+        let screen_left = slot.anchor(width as i32, edge);
         let screen_top =
             geometry.rect.top + ((geometry.height() as f32 - self.height) / 2.0) as i32;
 
@@ -296,6 +354,7 @@ impl Host {
             })
             .unwrap_or(true);
         if moved {
+            self.pressed = None;
             self.last_rect = Some(rect);
             if self.parented {
                 // Child windows are positioned in the taskbar's client area.
@@ -309,6 +368,7 @@ impl Host {
             }
         }
 
+        self.set_visible(true);
         let mut presented = true;
         if let Some(surface) = self.surface.as_ref() {
             // Only push a new frame when something above actually changed, plus
@@ -361,6 +421,12 @@ impl Host {
                 self.painted_segments.clear();
                 self.painted_hover = None;
                 self.last_rect = None;
+                self.geometry = None;
+                self.geometry_at = None;
+                self.fullscreen_at = None;
+                self.buttons = taskbar::ButtonProbe::default();
+                self.pressed = None;
+                self.tracking_leave = false;
                 self.tick();
             }
             Err(error) => log::error!("could not recreate strip: {error}"),
@@ -395,12 +461,15 @@ impl Host {
 
     fn toggle_strip(&mut self) {
         self.user_hidden = !self.user_hidden;
-        let visible = !self.user_hidden;
-        self.set_visible(visible);
-        if visible {
-            self.tick();
-        }
+        self.tick();
     }
+
+    fn target(&self, x: f32) -> Option<flyout::Focus> {
+        render::hit_test(&self.segment_rects, x)
+            .and_then(|i| self.painted_segments.get(i))
+            .and_then(|segment| focus_for_label(segment.label))
+    }
+
     fn set_hover(&mut self, x: f32) {
         let hovered = render::hit_test(&self.segment_rects, x);
         if hovered != self.hovered {
@@ -466,7 +535,7 @@ impl Host {
             })
             .unwrap_or(true);
 
-        if due || moved {
+        if due || moved || self.geometry.is_none_or(|g| g.taskbar != taskbar) {
             self.geometry = taskbar::primary();
             self.geometry_rect = Some(rect);
             self.geometry_at = Some(std::time::Instant::now());
@@ -501,6 +570,9 @@ impl Host {
         self.visible = visible;
         log::info!("strip visibility -> {visible}");
         if !visible {
+            self.hovered = None;
+            self.pressed = None;
+            self.tracking_leave = false;
             self.flyout.close();
         }
         strip_window::set_visible(self.hwnd, visible);
@@ -730,9 +802,12 @@ fn segment_anchor(
 }
 
 /// Strip height for a taskbar of `taskbar_height`, leaving `inset` on each
-/// vertical edge. Never collapses below one readable line.
+/// vertical axis, reducing inset on shorter bars to preserve both lines.
 fn strip_height(taskbar_height: f32, scale: f32, inset: f32) -> f32 {
-    (taskbar_height - inset * scale).max(14.0)
+    (taskbar_height - inset * scale)
+        .clamp(28.0 * scale, 40.0 * scale)
+        .min(taskbar_height)
+        .round()
 }
 
 /// One-line summary for the tray tooltip, e.g.
@@ -793,8 +868,8 @@ fn create_window(height: f32) -> windows::core::Result<(HWND, bool)> {
 /// Window procedure for the strip.
 pub extern "system" fn strip_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
     use windows::Win32::UI::WindowsAndMessaging::{
-        MA_NOACTIVATE, WM_CREATE, WM_DESTROY, WM_LBUTTONUP, WM_MOUSEACTIVATE, WM_MOUSEMOVE,
-        WM_RBUTTONUP, WM_TIMER,
+        MA_NOACTIVATE, WM_CREATE, WM_DESTROY, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEACTIVATE,
+        WM_MOUSEMOVE, WM_RBUTTONUP, WM_TIMER,
     };
 
     match msg {
@@ -802,7 +877,7 @@ pub extern "system" fn strip_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
             strip_window::set_refresh_timer(hwnd, TIMER_ID, 1000);
             LRESULT(0)
         }
-        WM_TIMER => {
+        WM_TIMER | taskbar::WM_BUTTONS_READY => {
             with_host(Host::tick);
             LRESULT(0)
         }
@@ -823,7 +898,15 @@ pub extern "system" fn strip_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
         WM_MOUSELEAVE => {
             with_host(|host| {
                 host.tracking_leave = false;
+                host.pressed = None;
                 host.clear_hover();
+            });
+            LRESULT(0)
+        }
+        WM_LBUTTONDOWN => {
+            let x = (lparam.0 & 0xFFFF) as i16 as f32;
+            with_host(|host| {
+                host.pressed = host.target(x);
             });
             LRESULT(0)
         }
@@ -833,9 +916,10 @@ pub extern "system" fn strip_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
             with_host(|host| {
                 // Hit-test what is actually on screen, even if a newer
                 // snapshot has added or removed a module since the last paint.
-                let focus = render::hit_test(&host.segment_rects, x)
-                    .and_then(|i| host.painted_segments.get(i))
-                    .and_then(|segment| focus_for_label(segment.label));
+                let focus = host.target(x);
+                if host.pressed.take() != focus || focus.is_none() {
+                    return;
+                }
                 if host.flyout.is_open() && host.flyout.focus() == focus {
                     host.flyout.close();
                 } else {
@@ -898,6 +982,18 @@ pub fn palette(dark: bool, accent: Accent) -> Palette {
 mod tests {
     use super::*;
 
+    #[test]
+    fn height_keeps_both_lines_inside_small_and_scaled_bars() {
+        for scale in [1.0_f32, 1.25, 1.5, 2.0] {
+            for height in [26.0, 28.0, 32.0, 40.0, 48.0, 80.0] {
+                for density in [Density::Compact, Density::Comfortable] {
+                    let h = (height * scale).round();
+                    let actual = strip_height(h, scale, density.inset());
+                    assert!(actual <= h && actual >= 26.0 * scale - 0.5 && actual <= 40.0 * scale);
+                }
+            }
+        }
+    }
     #[test]
     fn tooltip_mirrors_the_strip_segments() {
         let snapshot = Snapshot {

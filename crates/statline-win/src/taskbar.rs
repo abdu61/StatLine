@@ -20,7 +20,7 @@ pub enum Placement {
 }
 
 /// Everything the strip needs to place itself.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub struct TaskbarGeometry {
     pub taskbar: HWND,
     /// Full taskbar rectangle in physical pixels.
@@ -42,42 +42,117 @@ impl TaskbarGeometry {
         self.rect.bottom - self.rect.top
     }
 
-    /// Where the strip should sit for a given width, padding and placement.
-    ///
-    /// Right (default) anchors to the tray, which keeps the strip clear of the
-    /// app buttons on both centred and left-aligned taskbars.
-    ///
-    /// Left means "leftmost free space":
-    /// - centred taskbar: the free area before the centred group (the far left);
-    /// - left-aligned taskbar: just after the app-button group, because Start and
-    ///   the app buttons occupy the left edge.
-    pub fn strip_left_for(&self, width: i32, padding: i32, placement: Placement) -> i32 {
-        let right_edge = (self.tray_left - width - padding).max(self.rect.left + padding);
+    fn usable(&self) -> bool {
+        let h = self.height();
+        h >= self.dip(26) && self.rect.right - self.rect.left > h && self.tray_left > self.rect.left
+    }
+
+    fn dip(&self, value: i32) -> i32 {
+        (value * self.dpi as i32 + 48) / 96
+    }
+
+    // ReBarWindow32 is a proxy on Windows 11. It can exclude search, task view
+    // and several pinned items. Only bypass the XAML query with ample clearance.
+    fn spacious_right(&self, desired: i32, side: Placement) -> Option<Slot> {
+        if self.centered || side != Placement::Right {
+            return None;
+        }
+        let left = self
+            .app_right?
+            .max(self.start_right.unwrap_or(self.rect.left))
+            + self.dip(512);
+        let right = self.tray_left - self.dip(4);
+        (right - left >= desired).then_some(Slot { left, right })
+    }
+
+    fn gap(
+        &self,
+        buttons: &[RECT],
+        desired: i32,
+        side: Placement,
+        previous: Option<RECT>,
+    ) -> Option<Slot> {
+        if !self.usable() {
+            return None;
+        }
+        let padding = self.dip(4);
+        let mut cursor = self.rect.left;
+        let mut occupied = 0;
+        let mut best: Option<Slot> = None;
+        let mut consider = |from, to| {
+            let slot = Slot {
+                left: from + padding,
+                right: to - padding,
+            };
+            if slot.width() <= 0 {
+                return;
+            }
+            // Prefer the requested edge when both sides fit. Require a little
+            // extra space to jump back after a squeeze or a tray animation.
+            let score = |s: Slot| {
+                let keep = previous.is_some_and(|r| s.left <= r.left && s.right >= r.right);
+                let slack = if keep { self.dip(8) } else { 0 };
+                let edge = match side {
+                    Placement::Left => -s.left,
+                    Placement::Right => s.right,
+                };
+                ((s.width() + slack).min(desired + self.dip(8)), edge)
+            };
+            if best.is_none_or(|b| score(slot) > score(b)) {
+                best = Some(slot);
+            }
+        };
+        // Bounds are sorted by the worker. Touching or overlapping controls
+        // (including nested ones) form a single occupied interval.
+        for b in buttons {
+            if b.bottom <= self.rect.top
+                || b.top >= self.rect.bottom
+                || b.right <= cursor
+                || b.left >= self.tray_left
+                || b.left >= b.right
+            {
+                continue;
+            }
+            if self.centered || occupied > 0 {
+                consider(cursor, b.left);
+            }
+            occupied += b.right.min(self.tray_left) - b.left.max(cursor);
+            cursor = b.right;
+        }
+        // Never treat a missing/partial accessibility tree as an empty bar.
+        let proxy_width = self
+            .app_right
+            .zip(self.app_left)
+            .map_or(0, |(r, l)| r - l)
+            .min(self.dip(320));
+        if occupied < self.dip(24) || occupied + self.dip(8) < proxy_width {
+            return None;
+        }
+        consider(cursor, self.tray_left);
+        best
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Slot {
+    pub left: i32,
+    pub right: i32,
+}
+
+impl Slot {
+    pub fn width(self) -> i32 {
+        self.right - self.left
+    }
+    pub fn anchor(self, width: i32, placement: Placement) -> i32 {
         match placement {
-            Placement::Right => right_edge,
-            Placement::Left if self.centered => {
-                let edge = self.rect.left + padding;
-                // Keep the strip clear of the centred group when it fits; a
-                // very wide strip cannot do better than the left edge.
-                match self.app_left {
-                    Some(app_left) => edge.min((app_left - width - padding).max(self.rect.left)),
-                    None => edge,
-                }
-            }
-            Placement::Left => {
-                // `ReBarWindow32` covers the app buttons; Start is inside the
-                // same visual group on Windows 11 but is not a measurable child.
-                let occupied_right = self
-                    .start_right
-                    .into_iter()
-                    .chain(self.app_right)
-                    .max()
-                    .unwrap_or(self.rect.left);
-                (occupied_right + padding).min(right_edge)
-            }
+            Placement::Left => self.left,
+            Placement::Right => self.right - width,
         }
     }
 }
+
+mod buttons;
+pub use buttons::{ButtonProbe, WM_BUTTONS_READY};
 
 /// Measure the primary taskbar, or `None` when the shell is not available.
 pub fn primary() -> Option<TaskbarGeometry> {
@@ -194,7 +269,27 @@ pub fn taskbar_window() -> Option<HWND> {
 /// True when the shell is currently animating the taskbar out of view.
 pub fn is_hidden(taskbar: HWND) -> bool {
     // SAFETY: a window handle from `primary()`; visibility is a cheap query.
-    unsafe { !IsWindowVisible(taskbar).as_bool() }
+    unsafe {
+        let mut rect = RECT::default();
+        if !IsWindowVisible(taskbar).as_bool() || GetWindowRect(taskbar, &mut rect).is_err() {
+            return true;
+        }
+        // Auto-hide leaves a narrow activation edge on screen even though
+        // IsWindowVisible remains true. Do not put a topmost strip there.
+        use windows::Win32::Graphics::Gdi::{
+            GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromWindow,
+        };
+        let mut info = MONITORINFO {
+            cbSize: std::mem::size_of::<MONITORINFO>() as u32,
+            ..Default::default()
+        };
+        GetMonitorInfoW(
+            MonitorFromWindow(taskbar, MONITOR_DEFAULTTONEAREST),
+            &mut info,
+        )
+        .as_bool()
+            && (rect.top < info.rcMonitor.top || rect.bottom > info.rcMonitor.bottom)
+    }
 }
 
 /// True when a fullscreen app, video or presentation owns the screen.
@@ -217,77 +312,126 @@ pub fn fullscreen_active() -> bool {
 mod tests {
     use super::*;
 
-    fn geometry() -> TaskbarGeometry {
+    fn bar(centered: bool) -> TaskbarGeometry {
         TaskbarGeometry {
             taskbar: HWND::default(),
-            rect: RECT {
-                left: 0,
-                top: 1000,
-                right: 1920,
-                bottom: 1080,
-            },
-            tray_left: 1700,
-            start_right: Some(40),
-            app_left: Some(0),
-            app_right: Some(40),
-            centered: false,
+            rect: bounds(0, 1200),
+            tray_left: 1000,
+            start_right: Some(48),
+            app_left: Some(48),
+            app_right: Some(348),
+            centered,
             dpi: 96,
+        }
+    }
+    fn bounds(left: i32, right: i32) -> RECT {
+        RECT {
+            left,
+            right,
+            top: 1032,
+            bottom: 1080,
         }
     }
 
     #[test]
-    fn placement_anchors_to_the_expected_edge() {
-        let geometry = geometry();
-        assert_eq!(geometry.strip_left_for(200, 4, Placement::Right), 1496);
-        assert_eq!(geometry.strip_left_for(200, 4, Placement::Left), 44);
+    fn centered_respects_widgets_tray_and_both_placement_preferences() {
+        let bar = bar(true);
+        let buttons = [
+            bounds(0, 116),
+            bounds(344, 400),
+            bounds(392, 750),
+            bounds(1000, 1200),
+        ];
+        assert_eq!(
+            bar.gap(&buttons, 210, Placement::Left, None),
+            Some(Slot {
+                left: 120,
+                right: 340
+            })
+        );
+        assert_eq!(
+            bar.gap(&buttons, 210, Placement::Right, None),
+            Some(Slot {
+                left: 754,
+                right: 996
+            })
+        );
+        let tight = [bounds(0, 120), bounds(440, 944)];
+        assert_eq!(
+            bar.gap(&tight, 210, Placement::Right, None),
+            Some(Slot {
+                left: 124,
+                right: 436
+            })
+        );
     }
-
     #[test]
-    fn left_placement_never_overruns_the_tray() {
-        let geometry = TaskbarGeometry {
-            start_right: Some(1900),
-            ..geometry()
-        };
-        assert_eq!(geometry.strip_left_for(200, 4, Placement::Left), 1496);
+    fn never_uses_start_or_clicks_through_a_crowded_bar() {
+        let bar = bar(false);
+        let buttons = [bounds(80, 910)];
+        let slot = bar.gap(&buttons, 210, Placement::Left, None).unwrap();
+        assert_eq!(slot.width(), 82);
+        assert_eq!(slot.anchor(66, Placement::Left), 914);
+        assert_eq!(slot.anchor(66, Placement::Right), 930);
+        for controls in [vec![], vec![bounds(0, 48)], vec![bounds(0, 1000)]] {
+            assert!(bar.gap(&controls, 210, Placement::Left, None).is_none());
+        }
     }
-
     #[test]
-    fn missing_shell_rects_fall_back_to_the_taskbar_edge() {
-        let geometry = TaskbarGeometry {
-            start_right: None,
-            app_left: None,
-            app_right: None,
-            ..geometry()
-        };
-        assert_eq!(geometry.strip_left_for(200, 4, Placement::Left), 4);
+    fn near_the_threshold_preserve_the_previous_safe_side() {
+        let bar = bar(true);
+        assert_eq!(
+            bar.gap(
+                &[bounds(300, 780)],
+                210,
+                Placement::Right,
+                Some(bounds(86, 296))
+            )
+            .unwrap()
+            .left,
+            4
+        );
+        assert_eq!(
+            bar.gap(
+                &[bounds(300, 750)],
+                210,
+                Placement::Right,
+                Some(bounds(86, 296))
+            )
+            .unwrap()
+            .left,
+            754
+        );
     }
-
     #[test]
-    fn left_aligned_taskbar_anchors_after_the_app_group() {
-        let geometry = TaskbarGeometry {
-            start_right: Some(70),
-            app_left: Some(55),
-            app_right: Some(407),
-            centered: false,
-            ..geometry()
-        };
-        assert_eq!(geometry.strip_left_for(200, 4, Placement::Left), 411);
+    fn negative_origin_fractional_dpi_and_no_room() {
+        let mut bar = bar(true);
+        bar.dpi = 144;
+        bar.rect = bounds(-1200, 0);
+        bar.tray_left = -200;
+        assert_eq!(
+            bar.gap(&[bounds(-980, -300)], 200, Placement::Right, None),
+            Some(Slot {
+                left: -1194,
+                right: -986
+            })
+        );
+        bar.rect.bottom = 1064;
+        assert!(!bar.usable());
+        bar.rect = bounds(0, 48);
+        bar.rect.top = 0;
+        assert!(!bar.usable());
     }
-
     #[test]
-    fn centered_taskbar_uses_the_free_left_edge() {
-        let geometry = TaskbarGeometry {
-            start_right: Some(700),
-            app_left: Some(620),
-            app_right: Some(980),
-            centered: true,
-            ..geometry()
-        };
-        assert_eq!(geometry.strip_left_for(200, 4, Placement::Left), 4);
-    }
-
-    #[test]
-    fn alignment_query_does_not_panic() {
-        let _ = taskbar_centered();
+    fn fast_path_requires_clearance_and_left_aligned_start() {
+        let bar = bar(false);
+        assert!(bar.spacious_right(120, Placement::Right).is_some());
+        assert!(bar.spacious_right(220, Placement::Right).is_none());
+        assert!(bar.spacious_right(100, Placement::Left).is_none());
+        assert!(
+            super::tests::bar(true)
+                .spacious_right(100, Placement::Right)
+                .is_none()
+        );
     }
 }

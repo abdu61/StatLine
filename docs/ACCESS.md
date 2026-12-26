@@ -10,6 +10,8 @@ driver or service, or opens a network connection.
 
 | Capability | Used for | API |
 |---|---|---|
+| Taskbar control types and rectangles | Avoid overlapping app and shell buttons | Windows UI Automation on the primary taskbar, cached bounding rectangles and control types only |
+| CPU brand and core layout | Processor identification | Registry, x64 CPUID brand string, `GetSystemCpuSetInformation` |
 | CPU time, per-core clocks | CPU card, core grid | `GetSystemTimes`, `NtQuerySystemInformation`, PDH `\Processor Information(*)\% Processor Performance`, `CallNtPowerInformation` |
 | Physical memory, commit, cache | Memory card | `GlobalMemoryStatusEx`, `GetPerformanceInfo` |
 | Process IDs, creation times, image names, threads, CPU times and private working sets | Top processes | `NtQuerySystemInformation(SystemProcessInformation)` |

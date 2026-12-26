@@ -203,7 +203,7 @@ pub fn run(dir: &Path) -> Result<(), Box<dyn std::error::Error>> {
         };
 
         for (scale_name, scale) in [("100", 1.0_f32), ("125", 1.25), ("150", 1.5), ("200", 2.0)] {
-            let height = (48.0 * scale - 14.0 * scale).max(16.0);
+            let height = 40.0 * scale;
             let measured = render::measure(&mut renderer.text, &segments, scale);
             let width = measured.width.ceil().max(1.0);
 
@@ -249,6 +249,26 @@ pub fn run(dir: &Path) -> Result<(), Box<dyn std::error::Error>> {
         }
     }
 
+    for (name, available) in [("compact", 220), ("crowded", 114), ("single", 40)] {
+        let mut live = segments.clone();
+        let metrics = render::fit(&mut renderer.text, &mut live, 1.0, available, true);
+        let mut surface = renderer.surface(metrics.width.ceil() as u32, 26)?;
+        render::render(
+            &mut surface,
+            &mut renderer.text,
+            &Palette::dark(Color::rgb(0x4C, 0xC2, 0xFF)),
+            &render::Frame {
+                segments: &live,
+                widths: &metrics.widths,
+                hovered: Some(0),
+                scale: 1.0,
+                height: 26.0,
+            },
+        );
+        let path = dir.join(format!("strip-{name}.png"));
+        surface.save_png_over(&path, Color::rgb(0x1F, 0x1F, 0x1F))?;
+        written.push(path);
+    }
     // Also render tall, so edges and radii are easy to inspect.
     {
         let palette = Palette::dark(Color::rgb(0x4C, 0xC2, 0xFF));
