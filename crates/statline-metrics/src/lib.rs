@@ -45,6 +45,7 @@ pub struct Sampler {
     battery: BatteryState,
     /// Static processor identity, read once.
     cpu_name: Option<String>,
+    cpu_topology: statline_core::model::CpuTopology,
     cpu_base_mhz: Option<u32>,
     cpu_performance: Option<metrics::cpu::ProcessorPerformance>,
     /// Static platform identity, read once.
@@ -90,6 +91,7 @@ impl Sampler {
             thermal: ThermalState::new(),
             battery: BatteryState::new(),
             cpu_name: metrics::processor_name(),
+            cpu_topology: metrics::cpu::topology(),
             cpu_base_mhz: metrics::base_mhz(),
             cpu_performance: None,
             os: platform.os,
@@ -228,10 +230,10 @@ impl Sampler {
         let total = metrics::system_times()?;
         let cores = metrics::per_core_times();
 
-        let total_percent = self
+        let delta = self
             .previous_total
-            .and_then(|previous| cpu::busy_percent(previous, total))
-            .unwrap_or(0.0);
+            .and_then(|previous| cpu::busy_percent(previous, total));
+        let total_percent = delta.unwrap_or(0.0);
 
         let per_core_percent = if self.previous_cores.len() == cores.len() {
             cpu::per_core_percent(&self.previous_cores, &cores)
@@ -239,7 +241,6 @@ impl Sampler {
             Vec::new()
         };
 
-        let valid_delta = self.previous_total.is_some();
         let dt = elapsed
             .map(|elapsed| elapsed.as_secs_f32())
             .unwrap_or(1.0)
@@ -247,13 +248,13 @@ impl Sampler {
         if !self.averages_initialized {
             // The first snapshot has no CPU delta; seed the averages from the
             // first real reading instead of smoothing up from zero.
-            if valid_delta {
+            if delta.is_some() {
                 self.average_1m = total_percent;
                 self.average_5m = total_percent;
                 self.average_15m = total_percent;
                 self.averages_initialized = true;
             }
-        } else {
+        } else if delta.is_some() {
             self.average_1m = cpu::smooth(self.average_1m, total_percent, dt, 60.0);
             self.average_5m = cpu::smooth(self.average_5m, total_percent, dt, 300.0);
             self.average_15m = cpu::smooth(self.average_15m, total_percent, dt, 900.0);
@@ -270,6 +271,7 @@ impl Sampler {
         let (mhz, per_core_mhz) =
             cpu::clocks(metrics::per_core_mhz(), self.cpu_base_mhz, performance);
         Some(CpuSample {
+            topology: self.cpu_topology,
             total_percent,
             per_core_percent,
             per_core_mhz,
@@ -433,7 +435,10 @@ mod tests {
         }
 
         if let Some(gpu) = snapshot.gpu {
-            assert!((0.0..=100.0).contains(&gpu.utilization_percent));
+            assert!(
+                gpu.utilization_percent
+                    .is_none_or(|u| (0.0..=100.0).contains(&u))
+            );
         }
 
         if let Some(battery) = snapshot.battery {

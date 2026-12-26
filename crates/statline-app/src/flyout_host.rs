@@ -104,7 +104,9 @@ impl Flyout {
             push_capped(&mut self.history.memory, memory.percent());
         }
         if let Some(gpu) = snapshot.gpu.as_ref() {
-            push_capped(&mut self.history.gpu, gpu.utilization_percent);
+            if let Some(load) = gpu.utilization_percent {
+                push_capped(&mut self.history.gpu, load);
+            }
         }
         if let Some(disk) = snapshot.disk.as_ref() {
             push_capped(&mut self.history.disk, disk.busy_percent);

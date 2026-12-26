@@ -175,21 +175,22 @@ pub fn model_with_units(
 
     if let Some(cpu) = snapshot.cpu.as_ref() {
         if overview || focus == Some(Focus::Cpu) {
+            let logical = cpu
+                .topology
+                .logical
+                .max(cpu.per_core_percent.len())
+                .max(cpu.per_core_mhz.len());
+            let count = match cpu.topology.physical {
+                Some(n) => format!("{n} cores · {logical} threads"),
+                None if logical > 0 => format!("{logical} logical processors"),
+                None => String::from("Reading processor information"),
+            };
             let detail = match (focus, cpu.name.as_ref()) {
-                (Some(Focus::Cpu), Some(name)) => {
-                    format!(
-                        "{} logical processors \u{00b7} {name}",
-                        cpu.per_core_percent.len().max(1)
-                    )
-                }
-                _ => match cpu.mhz {
-                    Some(mhz) => format!(
-                        "{} logical processors \u{00b7} {}",
-                        cpu.per_core_percent.len().max(1),
-                        format_cpu_speed(mhz)
-                    ),
-                    None => format!("{} logical processors", cpu.per_core_percent.len().max(1)),
-                },
+                (Some(Focus::Cpu), Some(name)) => name.clone(),
+                _ => cpu.mhz.map_or_else(
+                    || count.clone(),
+                    |mhz| format!("{count} · {}", format_cpu_speed(mhz)),
+                ),
             };
             rows.push(Row {
                 label: "CPU",
@@ -210,6 +211,23 @@ pub fn model_with_units(
                         mhz: cpu.per_core_mhz.get(index).copied().filter(|mhz| *mhz > 0),
                     })
                     .collect();
+                if cpu.topology.logical > 0 {
+                    let layout = match cpu.topology.hybrid {
+                        Some((fast, efficient))
+                            if cpu
+                                .name
+                                .as_deref()
+                                .is_some_and(|name| name.contains("Intel")) =>
+                        {
+                            format!("{fast}P + {efficient}E · {logical} threads")
+                        }
+                        _ => count,
+                    };
+                    detail_rows.push(DetailRow {
+                        label: "Processors".into(),
+                        value: layout,
+                    });
+                }
                 if let Some(speed) = cpu.mhz.filter(|&mhz| mhz > 0) {
                     let mut value = format_cpu_speed(speed);
                     if let Some(base) = cpu.base_mhz.filter(|&base| base > 0) {
@@ -308,6 +326,7 @@ pub fn model_with_units(
 
     if let Some(gpu) = snapshot.gpu.as_ref() {
         if overview || focus == Some(Focus::Gpu) {
+            let multi = gpu.adapters.len() > 1;
             let mut detail = if gpu.vram_total_bytes > 0 {
                 format!(
                     "VRAM {} of {}",
@@ -317,42 +336,75 @@ pub fn model_with_units(
             } else {
                 String::from("VRAM unavailable")
             };
-            if let Some(celsius) = gpu.temperature_c {
-                detail.push_str(&format!(" \u{00b7} {}", temp(celsius)));
+            let mut sensors = Vec::new();
+            if let Some(c) = gpu.temperature_c {
+                sensors.push(temp(c));
             }
-            if let Some(fan) = gpu.fan_percent {
-                if !overview {
-                    detail_rows.push(DetailRow {
-                        label: String::from("Fan"),
-                        value: format!("{fan:.0}%"),
-                    });
-                }
-            } else if let Some(rpm) = gpu.fan_rpm {
-                if !overview {
-                    detail_rows.push(DetailRow {
-                        label: String::from("Fan"),
-                        value: format!("{rpm} RPM"),
-                    });
-                }
+            if let Some(w) = gpu.power_w {
+                sensors.push(format!("{w:.0} W"));
             }
-            if let Some(power) = gpu.power_w {
-                detail.push_str(&format!(" \u{00b7} {power:.0} W"));
+            if multi {
+                detail = format!("{} GPUs · {detail}", gpu.adapters.len());
+            } else if !sensors.is_empty() {
+                detail.push_str(" · ");
+                detail.push_str(&sensors.join(" · "));
             }
             rows.push(Row {
                 label: "GPU",
-                value: format_percent(gpu.utilization_percent),
+                value: gpu
+                    .utilization_percent
+                    .map(format_percent)
+                    .unwrap_or_else(|| "—".into()),
                 detail,
-                series: series(&history.gpu, gpu.utilization_percent),
-                current: gpu.utilization_percent,
+                series: gpu
+                    .utilization_percent
+                    .map(|u| series(&history.gpu, u))
+                    .unwrap_or_default(),
+                current: gpu.utilization_percent.unwrap_or_default(),
                 warn: 90.0,
                 critical: 98.0,
             });
-
             if focus == Some(Focus::Gpu) {
+                if multi {
+                    for a in &gpu.adapters {
+                        detail_rows.push(DetailRow {
+                            label: a
+                                .utilization_percent
+                                .map(format_percent)
+                                .unwrap_or_else(|| "—".into()),
+                            value: a.name.clone(),
+                        });
+                    }
+                }
                 if let Some(name) = gpu.name.as_ref() {
                     detail_rows.push(DetailRow {
-                        label: String::from("Adapter"),
+                        label: if multi {
+                            "Sensors".into()
+                        } else {
+                            "Adapter".into()
+                        },
                         value: name.clone(),
+                    });
+                }
+                if let Some(fan) = gpu.fan_percent {
+                    sensors.push(format!("{fan:.0}% fan"));
+                } else if let Some(rpm) = gpu.fan_rpm {
+                    sensors.push(format!("{rpm} RPM"));
+                }
+                if multi && !sensors.is_empty() {
+                    detail_rows.push(DetailRow {
+                        label: "Readings".into(),
+                        value: sensors.join(" · "),
+                    });
+                } else if let Some(fan) = gpu.fan_percent {
+                    detail_rows.push(DetailRow {
+                        label: "Fan".into(),
+                        value: format!("{fan:.0}%"),
+                    });
+                } else if let Some(rpm) = gpu.fan_rpm {
+                    detail_rows.push(DetailRow {
+                        label: "Fan".into(),
+                        value: format!("{rpm} RPM"),
                     });
                 }
                 let mut clocks = Vec::new();
@@ -1280,6 +1332,55 @@ mod tests {
         assert_eq!(model.detail_rows.len(), 2);
         assert_eq!(model.detail_rows[0].value, "2.40 GHz");
         assert_eq!(model.detail_rows[1].label, "Averages");
+    }
+
+    #[test]
+    fn hybrid_identity_survives_warmup_and_multi_gpu_does_not_swap_sensor_owner() {
+        use statline_core::model::{CpuTopology, GpuAdapter, GpuSample};
+        let mut s = snapshot();
+        let cpu = s.cpu.as_mut().unwrap();
+        cpu.name = Some("Intel Core Ultra 7 155H".into());
+        cpu.per_core_percent.clear();
+        cpu.topology = CpuTopology {
+            physical: Some(16),
+            logical: 22,
+            hybrid: Some((6, 10)),
+        };
+        let panel = model_focused(
+            &s,
+            &History::default(),
+            Some(Focus::Cpu),
+            UnitSystem::Binary,
+        );
+        assert_eq!(panel.rows[0].detail, "Intel Core Ultra 7 155H");
+        assert_eq!(panel.detail_rows[0].value, "6P + 10E · 22 threads");
+        s.gpu = Some(GpuSample {
+            adapters: vec![
+                GpuAdapter {
+                    name: "Intel Arc".into(),
+                    utilization_percent: Some(72.0),
+                    ..Default::default()
+                },
+                GpuAdapter {
+                    name: "NVIDIA GeForce RTX".into(),
+                    ..Default::default()
+                },
+            ],
+            name: Some("NVIDIA GeForce RTX".into()),
+            temperature_c: Some(51.0),
+            ..Default::default()
+        });
+        let panel = model_focused(
+            &s,
+            &History::default(),
+            Some(Focus::Gpu),
+            UnitSystem::Binary,
+        );
+        assert_eq!(panel.detail_rows[0].label, "72%");
+        assert_eq!(panel.detail_rows[1].label, "—");
+        assert_eq!(panel.detail_rows[2].value, "NVIDIA GeForce RTX");
+        assert!(panel.detail_rows[3].value.contains("51"));
+        assert!(!panel.rows[0].detail.contains("51"));
     }
 
     #[test]

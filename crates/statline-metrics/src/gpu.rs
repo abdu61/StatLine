@@ -16,6 +16,22 @@ const REFRESH: Duration = Duration::from_secs(3);
 /// Retry opening a provider at most this often when it is unavailable.
 const RETRY: Duration = Duration::from_secs(60);
 
+/// When PDH sees only one of two GPUs, the other GPU's vendor load may
+/// still be the busiest. Never override a real engine reading, even 0%.
+fn combined_load(
+    overall: Option<f32>,
+    vendor: Option<f32>,
+    owner: Option<&mut statline_core::model::GpuAdapter>,
+) -> Option<f32> {
+    if let (Some(adapter), Some(load)) = (owner, vendor) {
+        if adapter.utilization_percent.is_none() {
+            adapter.utilization_percent = Some(load);
+            return Some(overall.unwrap_or_default().max(load));
+        }
+    }
+    overall.or(vendor)
+}
+
 pub struct GpuState {
     counters: Option<GpuCounters>,
     tried_at: Option<Instant>,
@@ -63,6 +79,8 @@ impl GpuState {
             return self.cached.clone();
         }
 
+        self.per_process.inventory(now);
+        let opening = self.counters.is_none();
         if self.counters.is_none() {
             let retry = self
                 .tried_at
@@ -93,30 +111,54 @@ impl GpuState {
             .and_then(|query| query.sample_into(&mut self.per_process));
         if counters.is_none() {
             self.per_process.active.clear();
-            // Recreate a broken PDH query on the next collection. A driver
-            // reset can invalidate a handle that opened successfully.
-            self.counters = None;
+            // Give a new rate query a full interval to warm up. Recreating a
+            // cold query every time can leave it without a baseline forever.
+            if !opening {
+                self.counters = None;
+            }
         }
         let vendor = self.vendor.as_mut().and_then(|vendor| vendor.read());
-        if counters.is_none() && vendor.is_none() {
+        if vendor.is_none() && self.vendor.is_some() {
+            // Stale device handles after resume or a display driver restart.
+            self.vendor = None;
+            self.vendor_tried_at = Some(now);
+            self.vendor_unavailable = true;
+        }
+        let mut adapters = self.per_process.adapters(counters.is_some());
+        if counters.is_none() && vendor.is_none() && adapters.is_empty() {
             self.cached = None;
             self.cached_at = Some(now);
             return None;
         }
 
-        let vendor = vendor.unwrap_or_default();
-        let utilization = counters
-            .map(|sample| sample.utilization_percent)
-            .or(vendor.utilization_percent)
-            .unwrap_or_default()
-            .clamp(0.0, 100.0);
+        let mut vendor = vendor.unwrap_or_default();
+        let mut owner = self.vendor.as_ref().and_then(|sensors| {
+            let index = self
+                .per_process
+                .sensor_adapter(sensors.vendor_id(), vendor.name.as_deref())?;
+            adapters.get_mut(index)
+        });
+        if let Some(adapter) = owner.as_mut() {
+            vendor.name.get_or_insert_with(|| adapter.name.clone());
+        }
+        let utilization = combined_load(
+            counters.map(|sample| sample.utilization_percent),
+            vendor.utilization_percent,
+            owner,
+        );
         let counters = counters.unwrap_or_default();
 
         let sample = GpuSample {
             utilization_percent: utilization,
             vram_used_bytes: counters.vram_used_bytes,
             vram_total_bytes: counters.vram_total_bytes,
-            name: vendor.name,
+            name: vendor
+                .name
+                .or_else(|| match (&self.vendor, adapters.as_slice()) {
+                    (None, [one]) => Some(one.name.clone()),
+                    _ => None,
+                }),
+            adapters,
             temperature_c: vendor.temperature_c,
             fan_percent: vendor.fan_percent,
             fan_rpm: vendor.fan_rpm,
@@ -135,10 +177,32 @@ mod tests {
     use super::*;
 
     #[test]
+    fn vendor_fills_missing_gpu_while_another_gpu_has_counters() {
+        let mut adapter = statline_core::model::GpuAdapter::default();
+        assert_eq!(
+            combined_load(Some(18.0), Some(72.0), Some(&mut adapter)),
+            Some(72.0)
+        );
+        assert_eq!(adapter.utilization_percent, Some(72.0));
+        adapter.utilization_percent = Some(0.0);
+        assert_eq!(
+            combined_load(Some(18.0), Some(72.0), Some(&mut adapter)),
+            Some(18.0)
+        );
+        assert_eq!(adapter.utilization_percent, Some(0.0));
+        assert_eq!(combined_load(Some(18.0), Some(72.0), None), Some(18.0));
+        assert_eq!(combined_load(None, Some(72.0), None), Some(72.0));
+    }
+
+    #[test]
     fn sample_never_panics_without_a_gpu() {
         let mut state = GpuState::new();
         if let Some(sample) = state.sample(Instant::now()) {
-            assert!((0.0..=100.0).contains(&sample.utilization_percent));
+            assert!(
+                sample
+                    .utilization_percent
+                    .is_none_or(|value| (0.0..=100.0).contains(&value))
+            );
         }
     }
 

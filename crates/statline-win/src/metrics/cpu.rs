@@ -211,6 +211,69 @@ pub fn current_mhz() -> Option<u32> {
 
 /// Processor marketing name from the registry, e.g. "AMD Ryzen 7 7840U …".
 pub fn processor_name() -> Option<String> {
+    let registry = registry_name();
+    let result = registry.as_deref().and_then(clean_name);
+    if result.is_some() {
+        return result;
+    }
+    #[cfg(target_arch = "x86_64")]
+    {
+        brand_string().as_deref().and_then(clean_name)
+    }
+    #[cfg(not(target_arch = "x86_64"))]
+    None
+}
+
+fn clean_name(name: &str) -> Option<String> {
+    let name = name
+        .trim_matches('\0')
+        .replace(['®', '™'], "")
+        .replace("(R)", "")
+        .replace("(TM)", "")
+        .replace("(tm)", "")
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ");
+    let normalized = name.to_ascii_lowercase();
+    if matches!(
+        normalized.as_str(),
+        "" | "intel"
+            | "genuineintel"
+            | "unknown"
+            | "processor"
+            | "cpu"
+            | "intel processor"
+            | "genuine intel cpu"
+    ) || normalized.starts_with("intel64 family ")
+        || normalized.starts_with("x86 family ")
+        || normalized.starts_with("genuine intel cpu 0000")
+    {
+        return None;
+    }
+    Some(name)
+}
+
+#[cfg(target_arch = "x86_64")]
+#[allow(unused_unsafe)] // The intrinsic was unsafe on the workspace MSRV.
+fn brand_string() -> Option<String> {
+    use std::arch::x86_64::__cpuid;
+    // SAFETY: x86-64 always supports CPUID. Check the highest extended
+    // leaf before asking the processor for its three brand-string chunks.
+    if unsafe { __cpuid(0x8000_0000) }.eax < 0x8000_0004 {
+        return None;
+    }
+    let mut bytes = Vec::with_capacity(48);
+    for leaf in 0x8000_0002..=0x8000_0004 {
+        // SAFETY: all three leaves are supported as checked above.
+        let part = unsafe { __cpuid(leaf) };
+        for word in [part.eax, part.ebx, part.ecx, part.edx] {
+            bytes.extend_from_slice(&word.to_le_bytes());
+        }
+    }
+    String::from_utf8(bytes).ok()
+}
+
+fn registry_name() -> Option<String> {
     let mut buffer = [0u16; 256];
     let mut size = (buffer.len() * size_of::<u16>()) as u32;
 
@@ -258,6 +321,95 @@ pub fn base_mhz() -> Option<u32> {
     (status.is_ok() && (100..=10_000).contains(&value)).then_some(value)
 }
 
+/// Read once. CPU sets identify SMT siblings by group and core, not by
+/// adjacent processor numbers. Never infer core type from a model suffix.
+pub fn topology() -> statline_core::model::CpuTopology {
+    use windows::Win32::System::SystemInformation::{
+        CpuSetInformation, GetSystemCpuSetInformation, SYSTEM_CPU_SET_INFORMATION,
+    };
+    let fallback = statline_core::model::CpuTopology {
+        logical: logical_core_count() as usize,
+        ..Default::default()
+    };
+    let mut bytes = 0;
+    // SAFETY: null buffer and zero size request only the required byte count.
+    unsafe {
+        let _ = GetSystemCpuSetInformation(None, 0, &mut bytes, None, None);
+    }
+    if bytes == 0 || bytes > 4 * 1024 * 1024 {
+        return fallback;
+    }
+    let mut data = vec![0u64; (bytes as usize).div_ceil(8)];
+    let capacity = bytes;
+    // SAFETY: the u64 buffer is aligned for CPU set records and covers capacity bytes.
+    if !unsafe {
+        GetSystemCpuSetInformation(
+            Some(data.as_mut_ptr().cast()),
+            capacity,
+            &mut bytes,
+            None,
+            None,
+        )
+    }
+    .as_bool()
+        || bytes > capacity
+    {
+        return fallback;
+    }
+    let mut sets = Vec::new();
+    let mut offset = 0;
+    while offset < bytes as usize {
+        let remaining = bytes as usize - offset;
+        if remaining < size_of::<SYSTEM_CPU_SET_INFORMATION>() {
+            return fallback;
+        }
+        // SAFETY: the size check covers the complete fixed record. Use an
+        // unaligned copy because each entry has its own byte stride.
+        let record = unsafe {
+            data.as_ptr()
+                .cast::<u8>()
+                .add(offset)
+                .cast::<SYSTEM_CPU_SET_INFORMATION>()
+                .read_unaligned()
+        };
+        if !(size_of::<SYSTEM_CPU_SET_INFORMATION>()..=remaining).contains(&(record.Size as usize))
+        {
+            return fallback;
+        }
+        offset += record.Size as usize;
+        if record.Type == CpuSetInformation {
+            // SAFETY: Type selects the CpuSet union arm.
+            let set = unsafe { record.Anonymous.CpuSet };
+            sets.push((set.Group, set.CoreIndex, set.EfficiencyClass));
+        }
+    }
+    summarize(&sets).unwrap_or(fallback)
+}
+
+fn summarize(sets: &[(u16, u8, u8)]) -> Option<statline_core::model::CpuTopology> {
+    use std::collections::BTreeMap;
+    let mut cores = BTreeMap::new();
+    for &(group, core, class) in sets {
+        if cores
+            .insert((group, core), class)
+            .is_some_and(|previous| previous != class)
+        {
+            return None;
+        }
+    }
+    let mut classes = BTreeMap::<u8, usize>::new();
+    for class in cores.values() {
+        *classes.entry(*class).or_default() += 1;
+    }
+    let low = *classes.first_key_value()?.1;
+    let high = *classes.last_key_value()?.1;
+    Some(statline_core::model::CpuTopology {
+        logical: sets.len(),
+        physical: Some(cores.len()),
+        hybrid: (classes.len() == 2).then_some((high, low)),
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -297,6 +449,37 @@ mod tests {
         ] {
             assert_eq!(parse(name), None);
         }
+    }
+
+    #[test]
+    fn hybrid_counts_siblings_once_and_keeps_groups_separate() {
+        let t = summarize(&[(0, 0, 9), (0, 0, 9), (0, 1, 1), (1, 0, 1)]).unwrap();
+        assert_eq!(
+            (t.logical, t.physical, t.hybrid),
+            (4, Some(3), Some((1, 2)))
+        );
+        assert_eq!(
+            summarize(&[(0, 0, 0), (0, 1, 1), (0, 2, 2)])
+                .unwrap()
+                .hybrid,
+            None
+        );
+        assert_eq!(summarize(&[(0, 0, 2), (0, 0, 3)]), None);
+        assert!(topology().logical > 0);
+    }
+
+    #[test]
+    fn intel_names_keep_sku_and_reject_generic_registry_values() {
+        assert_eq!(
+            clean_name("13th Gen Intel(R) Core(TM)   i7-13700HX ").as_deref(),
+            Some("13th Gen Intel Core i7-13700HX")
+        );
+        assert_eq!(
+            clean_name("Intel® Core™ Ultra 7  155H").as_deref(),
+            Some("Intel Core Ultra 7 155H")
+        );
+        assert!(clean_name("Intel64 Family 6 Model 183").is_none());
+        assert!(clean_name("GenuineIntel").is_none());
     }
 
     #[test]

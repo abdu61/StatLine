@@ -80,6 +80,15 @@ pub fn probe(count: u32, interval: Duration) {
                         format_percent(peak)
                     )
                 };
+                if index == 0 {
+                    console::write_line(&format!(
+                        "CPU model: {}  physical: {:?}  logical: {}  faster/efficient: {:?}",
+                        cpu.name.as_deref().unwrap_or("unknown"),
+                        cpu.topology.physical,
+                        cpu.topology.logical,
+                        cpu.topology.hybrid
+                    ));
+                }
                 let mhz = cpu.mhz.map(format_cpu_speed).unwrap_or_default();
                 format!(
                     "cpu {:>4} {mhz:>9}  {cores}  avg {} / {} / {}",
@@ -205,11 +214,30 @@ pub fn probe(count: u32, interval: Duration) {
         let gpu_text = match snapshot.gpu.as_ref() {
             Some(gpu) => {
                 let mut text = format!(
-                    "gpu {}  vram {} / {}",
-                    format_percent(gpu.utilization_percent),
-                    format_bytes(gpu.vram_used_bytes, UnitSystem::Binary),
-                    format_bytes(gpu.vram_total_bytes, UnitSystem::Binary)
+                    "gpu {}",
+                    gpu.utilization_percent
+                        .map(format_percent)
+                        .unwrap_or_else(|| "n/a".into())
                 );
+                if gpu.vram_total_bytes > 0 {
+                    text.push_str(&format!(
+                        "  vram {} / {}",
+                        format_bytes(gpu.vram_used_bytes, UnitSystem::Binary),
+                        format_bytes(gpu.vram_total_bytes, UnitSystem::Binary)
+                    ));
+                }
+                if index == 0 {
+                    for a in &gpu.adapters {
+                        console::write_line(&format!(
+                            "GPU adapter: {}  dedicated {}  load {}",
+                            a.name,
+                            format_bytes(a.dedicated_bytes, UnitSystem::Binary),
+                            a.utilization_percent
+                                .map(format_percent)
+                                .unwrap_or_else(|| "n/a".into())
+                        ));
+                    }
+                }
                 if let Some(name) = gpu.name.as_ref() {
                     text.push_str(&format!("  {name}"));
                 }

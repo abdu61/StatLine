@@ -18,6 +18,11 @@ fn synthetic() -> Snapshot {
     Snapshot {
         taken_at: Some(std::time::SystemTime::now()),
         cpu: Some(CpuSample {
+            topology: statline_core::model::CpuTopology {
+                logical: 8,
+                physical: Some(8),
+                hybrid: None,
+            },
             total_percent: 23.0,
             per_core_percent: vec![12.0, 44.0, 8.0, 31.0, 5.0, 61.0, 17.0, 9.0],
             per_core_mhz: vec![3600, 4200, 3500, 4500, 3800, 4000, 3600, 3900],
@@ -38,7 +43,8 @@ fn synthetic() -> Snapshot {
             swap_total_bytes: 4_000_000_000,
         }),
         gpu: Some(GpuSample {
-            utilization_percent: 8.0,
+            utilization_percent: Some(8.0),
+            adapters: Vec::new(),
             vram_used_bytes: 1_100_000_000,
             vram_total_bytes: 6_000_000_000,
             name: Some(String::from("Radeon 780M")),
@@ -356,9 +362,29 @@ pub fn run(dir: &Path) -> Result<(), Box<dyn std::error::Error>> {
         surface.save_png_over(&path, Color::rgb(0x1F, 0x1F, 0x1F))?;
         written.push(path);
 
-        // Focused on GPU, with the vendor adapter name and clocks.
+        // Hybrid fixture. The busiest Windows engine and the board that
+        // reports sensor data need not be the same device.
+        let mut hybrid = snapshot.clone();
+        if let Some(gpu) = hybrid.gpu.as_mut() {
+            use statline_core::model::GpuAdapter;
+            gpu.name = Some("NVIDIA GeForce RTX 4060 Laptop GPU".into());
+            gpu.adapters = vec![
+                GpuAdapter {
+                    name: "Intel Arc Graphics".into(),
+                    utilization_percent: Some(8.0),
+                    ..Default::default()
+                },
+                GpuAdapter {
+                    name: "NVIDIA GeForce RTX 4060 Laptop GPU".into(),
+                    utilization_percent: Some(2.0),
+                    dedicated_bytes: 8 << 30,
+                    used_bytes: Some(gpu.vram_used_bytes),
+                },
+            ];
+            gpu.vram_total_bytes = 8 << 30;
+        }
         let model = flyout::model_focused(
-            &snapshot,
+            &hybrid,
             &history,
             Some(flyout::Focus::Gpu),
             statline_core::units::UnitSystem::Binary,

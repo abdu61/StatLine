@@ -172,8 +172,10 @@ fn push_gpu(segments: &mut Vec<Segment>, snapshot: &Snapshot) {
     if let Some(gpu) = snapshot.gpu.as_ref() {
         segments.push(Segment::new(
             "GPU",
-            format_percent(gpu.utilization_percent),
-            Some(gpu.utilization_percent),
+            gpu.utilization_percent
+                .map(format_percent)
+                .unwrap_or_else(|| "—".into()),
+            gpu.utilization_percent,
         ));
     }
 }
@@ -399,7 +401,7 @@ mod tests {
     fn gpu_and_disk_appear_when_present() {
         let snapshot = Snapshot {
             gpu: Some(statline_core::model::GpuSample {
-                utilization_percent: 8.0,
+                utilization_percent: Some(8.0),
                 ..Default::default()
             }),
             disk: Some(statline_core::model::DiskSample {

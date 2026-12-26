@@ -22,6 +22,15 @@ Interval is user-selectable: 500 / 1000 / 2000 / 5000 ms.
 `total_delta = (idle + kernel + user)` deltas. First tick has no predecessor: report
 `None`, never a bogus 0.
 
+**CPU identity and topology**
+
+Normalize the registry processor name. On x64, retry missing or generic names
+with CPUID brand leaves 0x80000002 through 0x80000004 if supported. Group
+[Windows CPU sets](https://learn.microsoft.com/en-us/windows/win32/api/winnt/ns-winnt-system_cpu_set_information)
+by processor group and core index. Count each physical core once, including SMT
+systems. Report the higher and lower efficiency classes separately only when
+there are exactly two consistent classes. Skip the split on ambiguous data.
+
 **CPU per-core %**
 `NtQuerySystemInformation(SystemProcessorPerformanceInformation)` →
 `SYSTEM_PROCESSOR_PERFORMANCE_INFORMATION[]`; same idle/total math per core.
@@ -70,6 +79,14 @@ with the interface list and only queried while a detail surface is visible (~12 
 refresh). Strip rates use three significant digits; the segment reserves a fixed width
 for the widest value (`99.9 MiB/s`).
 
+**GPU identification**
+
+Keep a 60-second [DXGI inventory](https://learn.microsoft.com/en-us/windows/win32/api/dxgi/ns-dxgi-dxgi_adapter_desc1)
+even when counters and optional vendor sensors fail. Exclude software adapters
+and include integrated adapters with zero dedicated capacity. Join engine and
+memory counters by the adapter LUID. Display the card name independently of
+the availability of a sample. A measured zero is distinct from an absent engine.
+
 **GPU utilization**
 Sum PDH `\GPU Engine(*)\Utilization Percentage` for each adapter, physical node
 and engine. Report the busiest engine, capped at 100%. The same calculation
@@ -82,7 +99,16 @@ capacities show as unavailable. Vendor sensor rows describe a single adapter.
 **GPU temperature / fan / power / clocks**
 NVML (`nvml.dll`) and AMD ADL (`atiadlxx.dll`) are loaded lazily from the installed
 driver. No redistribution, no elevation. Missing DLL or unsupported device → `None`.
-NVIDIA: NVML device 0, temperature/fan/power/clocks/utilization. AMD: ADL PMLog
+Check System32 and NVIDIA's standard NVSMI directory for
+[NVML](https://docs.nvidia.com/deploy/nvml-api/620/nvml-api-reference.html).
+Enumerate accessible NVIDIA devices. Prefer the busiest responding one and
+keep temperature, fan, power and clocks associated with its name. The fan RPM
+and versioned temperature calls use the structures from the
+[NVIDIA header](https://raw.githubusercontent.com/NVIDIA/go-nvml/main/pkg/nvml/nvml.h).
+Only supplement an individual Windows adapter if the vendor and available
+name uniquely identify it. Never match by enumeration order.
+
+AMD uses ADL PMLog
 (`ADL2_New_QueryPMLogData_Get`, edge/hotspot/GFX temperature, fan percentage,
 ASIC/APU/board power, GFX/memory clock, GFX activity), falling back to Overdrive5
 when that deprecated export is absent. Verified on an AMD APU; values are merged into

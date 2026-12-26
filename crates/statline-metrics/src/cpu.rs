@@ -62,14 +62,15 @@ pub fn busy_percent(previous: CpuTimes, current: CpuTimes) -> Option<f32> {
 
 /// Busy percentages for a set of cores, pairwise against the previous reading.
 ///
-/// Cores that were added or removed (hot-plug, sleep/resume) are reported as
-/// `None` and simply omitted from the result.
+/// Preserve logical indices for the clock grid. With no per-slot missing value
+/// in the snapshot, discard a bad interval instead of shifting later readings.
 pub fn per_core_percent(previous: &[CpuTimes], current: &[CpuTimes]) -> Vec<f32> {
     previous
         .iter()
         .zip(current.iter())
-        .filter_map(|(before, after)| busy_percent(*before, *after))
-        .collect()
+        .map(|(before, after)| busy_percent(*before, *after))
+        .collect::<Option<Vec<_>>>()
+        .unwrap_or_default()
 }
 
 /// Exponential moving average used for the 1/5/15 minute CPU figures.
@@ -191,6 +192,13 @@ mod tests {
         let current = vec![times(50, 100, 0), times(0, 100, 0)];
         let result = per_core_percent(&previous, &current);
         assert_eq!(result, vec![50.0, 100.0]);
+    }
+
+    #[test]
+    fn bad_middle_delta_never_assigns_core_two_load_to_core_one() {
+        let before = [times(0, 0, 0); 3];
+        let after = [times(50, 100, 0), before[1], times(0, 100, 0)];
+        assert!(per_core_percent(&before, &after).is_empty());
     }
 
     #[test]

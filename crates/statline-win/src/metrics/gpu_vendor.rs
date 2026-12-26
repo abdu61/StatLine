@@ -18,7 +18,9 @@ use std::ffi::c_void;
 use std::mem::{size_of, transmute_copy};
 use std::ptr;
 use windows::Win32::Foundation::{FreeLibrary, HMODULE};
-use windows::Win32::System::LibraryLoader::{GetProcAddress, LoadLibraryW};
+use windows::Win32::System::LibraryLoader::{
+    GetProcAddress, LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR, LOAD_LIBRARY_SEARCH_SYSTEM32, LoadLibraryExW,
+};
 use windows::core::{PCSTR, PCWSTR};
 
 /// Values a vendor driver reported this cycle. All fields are best effort.
@@ -45,6 +47,14 @@ enum Backend {
 }
 
 impl VendorSensors {
+    /// PCI vendor ID reported by DXGI, independent of enumeration order.
+    pub fn vendor_id(&self) -> u32 {
+        match &self.backend {
+            Backend::Nvml(_) => 0x10de,
+            Backend::Adl(_) => 0x1002,
+        }
+    }
+
     /// Try NVIDIA first (NVML enumerates only NVIDIA devices), then AMD.
     pub fn open() -> Option<Self> {
         if let Some(nvml) = Nvml::open() {
@@ -72,8 +82,13 @@ struct Library(HMODULE);
 impl Library {
     fn load(name: &str) -> Option<Self> {
         let wide: Vec<u16> = name.encode_utf16().chain(std::iter::once(0)).collect();
-        // SAFETY: `wide` is a null-terminated UTF-16 string that outlives the call.
-        let module = unsafe { LoadLibraryW(PCWSTR(wide.as_ptr())) }.ok()?;
+        let mut flags = LOAD_LIBRARY_SEARCH_SYSTEM32;
+        if std::path::Path::new(name).is_absolute() {
+            flags |= LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR;
+        }
+        // SAFETY: wide is NUL-terminated. Restrict bare DLL names to
+        // System32 and allow dependencies beside the explicit driver path.
+        let module = unsafe { LoadLibraryExW(PCWSTR(wide.as_ptr()), None, flags) }.ok()?;
         Some(Self(module))
     }
 
@@ -84,6 +99,7 @@ impl Library {
     /// `T` must be the exact C signature the vendor exports for `name`.
     unsafe fn symbol<T: Copy>(&self, name: &'static [u8]) -> Option<T> {
         debug_assert_eq!(size_of::<T>(), size_of::<usize>());
+        // SAFETY: callers supply a static NUL-terminated export name for the live library.
         let address = unsafe { GetProcAddress(self.0, PCSTR(name.as_ptr())) }?;
         // SAFETY: the caller guarantees the signature; both are code pointers
         // of pointer width.
@@ -117,14 +133,33 @@ const NVML_TEMPERATURE_GPU: i32 = 0;
 const NVML_CLOCK_GRAPHICS: i32 = 0;
 const NVML_CLOCK_MEM: i32 = 2;
 
+/// NVML_STRUCT_VERSION(type, 1) packs version and byte size together.
+const fn nvml_v1<T>() -> u32 {
+    (1 << 24) | size_of::<T>() as u32
+}
+
+#[repr(C)]
+struct NvmlTemperatureInfo {
+    version: u32,
+    sensor_type: i32,
+    temperature: i32,
+}
+
 type NvmlInit = unsafe extern "C" fn() -> i32;
 type NvmlShutdown = unsafe extern "C" fn() -> i32;
 type NvmlCount = unsafe extern "C" fn(*mut u32) -> i32;
 type NvmlHandle = unsafe extern "C" fn(u32, *mut *mut c_void) -> i32;
 type NvmlName = unsafe extern "C" fn(*mut c_void, *mut i8, u32) -> i32;
 type NvmlTemperature = unsafe extern "C" fn(*mut c_void, i32, *mut u32) -> i32;
+type NvmlTemperatureV = unsafe extern "C" fn(*mut c_void, *mut NvmlTemperatureInfo) -> i32;
 type NvmlFan = unsafe extern "C" fn(*mut c_void, *mut u32) -> i32;
-type NvmlFanRpm = unsafe extern "C" fn(*mut c_void, *mut u32) -> i32;
+#[repr(C)]
+struct NvmlFanSpeedInfo {
+    version: u32,
+    fan: u32,
+    speed: u32,
+}
+type NvmlFanRpm = unsafe extern "C" fn(*mut c_void, *mut NvmlFanSpeedInfo) -> i32;
 type NvmlPower = unsafe extern "C" fn(*mut c_void, *mut u32) -> i32;
 type NvmlClock = unsafe extern "C" fn(*mut c_void, i32, *mut u32) -> i32;
 type NvmlUtilization = unsafe extern "C" fn(*mut c_void, *mut NvmlUtilizationRates) -> i32;
@@ -138,9 +173,9 @@ struct NvmlUtilizationRates {
 
 struct Nvml {
     _library: Library,
-    device: *mut c_void,
+    devices: Vec<(*mut c_void, Option<String>)>,
     shutdown: NvmlShutdown,
-    name: Option<String>,
+    temperature_v: Option<NvmlTemperatureV>,
     temperature: Option<NvmlTemperature>,
     fan: Option<NvmlFan>,
     fan_rpm: Option<NvmlFanRpm>,
@@ -151,20 +186,36 @@ struct Nvml {
 
 impl Nvml {
     fn open() -> Option<Self> {
-        let library = Library::load("nvml.dll")
-            .or_else(|| Library::load(r"C:\Program Files\NVIDIA Corporation\NVSMI\nvml.dll"))?;
+        let library = Library::load("nvml.dll").or_else(|| {
+            let root =
+                std::env::var_os("ProgramW6432").or_else(|| std::env::var_os("ProgramFiles"))?;
+            let dir = std::path::PathBuf::from(root);
+            if !dir.is_absolute() || dir.as_os_str().to_string_lossy().starts_with(r"\\") {
+                return None;
+            }
+            Library::load(dir.join(r"NVIDIA Corporation\NVSMI\nvml.dll").to_str()?)
+        })?;
 
         // SAFETY: every signature below matches the NVML C API.
-        let init: NvmlInit = unsafe { library.symbol(b"nvmlInit_v2\0") }
-            .or_else(|| unsafe { library.symbol(b"nvmlInit\0") })?;
+        let init: NvmlInit = unsafe {
+            library
+                .symbol(b"nvmlInit_v2\0")
+                .or_else(|| library.symbol(b"nvmlInit\0"))
+        }?;
         // SAFETY: see above.
         let shutdown: NvmlShutdown = unsafe { library.symbol(b"nvmlShutdown\0") }?;
         // SAFETY: see above.
-        let count: NvmlCount = unsafe { library.symbol(b"nvmlDeviceGetCount_v2\0") }
-            .or_else(|| unsafe { library.symbol(b"nvmlDeviceGetCount\0") })?;
+        let count: NvmlCount = unsafe {
+            library
+                .symbol(b"nvmlDeviceGetCount_v2\0")
+                .or_else(|| library.symbol(b"nvmlDeviceGetCount\0"))
+        }?;
         // SAFETY: see above.
-        let handle: NvmlHandle = unsafe { library.symbol(b"nvmlDeviceGetHandleByIndex_v2\0") }
-            .or_else(|| unsafe { library.symbol(b"nvmlDeviceGetHandleByIndex\0") })?;
+        let handle: NvmlHandle = unsafe {
+            library
+                .symbol(b"nvmlDeviceGetHandleByIndex_v2\0")
+                .or_else(|| library.symbol(b"nvmlDeviceGetHandleByIndex\0"))
+        }?;
 
         // SAFETY: no arguments; NVML is initialized once for this handle.
         if unsafe { init() } != NVML_SUCCESS {
@@ -181,18 +232,11 @@ impl Nvml {
             return None;
         }
 
-        let mut device = ptr::null_mut();
-        // SAFETY: `device` is a valid out pointer; index 0 exists.
-        if unsafe { handle(0, &mut device) } != NVML_SUCCESS || device.is_null() {
-            // SAFETY: balances the successful init above.
-            unsafe {
-                let _ = shutdown();
-            }
-            return None;
-        }
-
         // SAFETY: all symbols below are optional NVML exports with the signatures
         // declared above; missing symbols stay `None`.
+        let temperature_v: Option<NvmlTemperatureV> =
+            unsafe { library.symbol(b"nvmlDeviceGetTemperatureV\0") };
+        // SAFETY: see above.
         let temperature: Option<NvmlTemperature> =
             unsafe { library.symbol(b"nvmlDeviceGetTemperature\0") };
         // SAFETY: see above.
@@ -209,26 +253,45 @@ impl Nvml {
         // SAFETY: see above.
         let name_fn: Option<NvmlName> = unsafe { library.symbol(b"nvmlDeviceGetName\0") };
 
-        let name = name_fn.and_then(|function| {
-            let mut buffer = [0i8; 96];
-            // SAFETY: `buffer` is a valid writable array and the length is exact.
-            let status = unsafe { function(device, buffer.as_mut_ptr(), buffer.len() as u32) };
-            (status == NVML_SUCCESS).then(|| {
-                let bytes: Vec<u8> = buffer
-                    .iter()
-                    .map(|value| *value as u8)
-                    .take_while(|value| *value != 0)
-                    .collect();
-                String::from_utf8_lossy(&bytes).trim().to_string()
-            })
-        });
-        let name = name.filter(|name| !name.is_empty());
+        let devices: Vec<_> = (0..devices)
+            .filter_map(|index| {
+                let mut device = ptr::null_mut();
+                // SAFETY: a valid out pointer and an index inside the reported
+                // device count. NVML can deny one GPU and still expose others.
+                if unsafe { handle(index, &mut device) } != NVML_SUCCESS || device.is_null() {
+                    return None;
+                }
+                let name = name_fn.and_then(|function| {
+                    let mut buffer = [0i8; 96];
+                    // SAFETY: `buffer` is a valid writable array and the length is exact.
+                    let status =
+                        unsafe { function(device, buffer.as_mut_ptr(), buffer.len() as u32) };
+                    (status == NVML_SUCCESS).then(|| {
+                        let bytes: Vec<u8> = buffer
+                            .iter()
+                            .map(|value| *value as u8)
+                            .take_while(|value| *value != 0)
+                            .collect();
+                        String::from_utf8_lossy(&bytes).trim().to_string()
+                    })
+                });
+                let name = name.filter(|name| !name.is_empty());
 
+                Some((device, name))
+            })
+            .collect();
+        if devices.is_empty() {
+            // SAFETY: balances the successful initialization on this failure path.
+            unsafe {
+                let _ = shutdown();
+            }
+            return None;
+        }
         Some(Self {
             _library: library,
-            device,
+            devices,
             shutdown,
-            name,
+            temperature_v,
             temperature,
             fan,
             fan_rpm,
@@ -239,15 +302,40 @@ impl Nvml {
     }
 
     fn read(&mut self) -> Option<VendorReading> {
+        // NVML indices and DXGI indices are independent. Keep all sensors
+        // from one device, preferring the busiest NVIDIA GPU that responds.
+        select_nvml(
+            self.devices
+                .iter()
+                .filter_map(|(device, name)| self.read_device(*device, name.clone())),
+        )
+    }
+
+    fn read_device(&self, device: *mut c_void, name: Option<String>) -> Option<VendorReading> {
         let mut reading = VendorReading {
-            name: self.name.clone(),
+            name,
             ..VendorReading::default()
         };
 
-        if let Some(function) = self.temperature {
+        // NVML 13 deprecated GetTemperature. Prefer its versioned replacement,
+        // with a second chance for earlier drivers and unsupported hardware.
+        if let Some(function) = self.temperature_v {
+            let mut info = NvmlTemperatureInfo {
+                version: nvml_v1::<NvmlTemperatureInfo>(),
+                sensor_type: NVML_TEMPERATURE_GPU,
+                temperature: 0,
+            };
+            // SAFETY: the device is live and info is the full versioned v1 struct.
+            if unsafe { function(device, &mut info) } == NVML_SUCCESS
+                && (1..=150).contains(&info.temperature)
+            {
+                reading.temperature_c = Some(info.temperature as f32);
+            }
+        }
+        if let Some(function) = self.temperature.filter(|_| reading.temperature_c.is_none()) {
             let mut value = 0u32;
             // SAFETY: the handle is live and `value` is a valid out pointer.
-            if unsafe { function(self.device, NVML_TEMPERATURE_GPU, &mut value) } == NVML_SUCCESS
+            if unsafe { function(device, NVML_TEMPERATURE_GPU, &mut value) } == NVML_SUCCESS
                 && (1..=150).contains(&value)
             {
                 reading.temperature_c = Some(value as f32);
@@ -257,19 +345,23 @@ impl Nvml {
         if let Some(function) = self.fan {
             let mut value = 0u32;
             // SAFETY: as above.
-            if unsafe { function(self.device, &mut value) } == NVML_SUCCESS && value <= 100 {
+            if unsafe { function(device, &mut value) } == NVML_SUCCESS && value <= 100 {
                 reading.fan_percent = Some(value as f32);
             }
         }
 
         if reading.fan_percent.is_none() {
             if let Some(function) = self.fan_rpm {
-                let mut value = 0u32;
-                // SAFETY: as above.
-                if unsafe { function(self.device, &mut value) } == NVML_SUCCESS
-                    && (1..=20_000).contains(&value)
+                let mut value = NvmlFanSpeedInfo {
+                    version: nvml_v1::<NvmlFanSpeedInfo>(),
+                    fan: 0,
+                    speed: 0,
+                };
+                // SAFETY: the live device receives the full versioned v1
+                // structure required by nvmlDeviceGetFanSpeedRPM.
+                if unsafe { function(device, &mut value) } == NVML_SUCCESS && value.speed <= 20_000
                 {
-                    reading.fan_rpm = Some(value);
+                    reading.fan_rpm = Some(value.speed);
                 }
             }
         }
@@ -277,7 +369,7 @@ impl Nvml {
         if let Some(function) = self.power {
             let mut value = 0u32;
             // SAFETY: as above.
-            if unsafe { function(self.device, &mut value) } == NVML_SUCCESS
+            if unsafe { function(device, &mut value) } == NVML_SUCCESS
                 && (1..=2_000_000).contains(&value)
             {
                 reading.power_w = Some(value as f32 / 1000.0);
@@ -291,8 +383,13 @@ impl Nvml {
             ] {
                 let mut value = 0u32;
                 // SAFETY: the handle is live and `value` is a valid out pointer.
-                if unsafe { function(self.device, clock_type, &mut value) } == NVML_SUCCESS
-                    && (1..=10_000).contains(&value)
+                if unsafe { function(device, clock_type, &mut value) } == NVML_SUCCESS
+                    && (1..=if clock_type == NVML_CLOCK_MEM {
+                        32_000
+                    } else {
+                        10_000
+                    })
+                        .contains(&value)
                 {
                     *slot = Some(value);
                 }
@@ -302,13 +399,12 @@ impl Nvml {
         if let Some(function) = self.utilization {
             let mut values = NvmlUtilizationRates::default();
             // SAFETY: `values` is a valid out pointer for the documented struct.
-            if unsafe { function(self.device, &mut values) } == NVML_SUCCESS && values.gpu <= 100 {
+            if unsafe { function(device, &mut values) } == NVML_SUCCESS && values.gpu <= 100 {
                 reading.utilization_percent = Some(values.gpu as f32);
             }
         }
 
-        (reading.name.is_some()
-            || reading.temperature_c.is_some()
+        (reading.temperature_c.is_some()
             || reading.fan_percent.is_some()
             || reading.fan_rpm.is_some()
             || reading.power_w.is_some()
@@ -317,6 +413,18 @@ impl Nvml {
             || reading.utilization_percent.is_some())
         .then_some(reading)
     }
+}
+
+fn select_nvml(readings: impl Iterator<Item = VendorReading>) -> Option<VendorReading> {
+    readings.reduce(|current, next| {
+        if next.utilization_percent.unwrap_or_default()
+            > current.utilization_percent.unwrap_or_default()
+        {
+            next
+        } else {
+            current
+        }
+    })
 }
 
 impl Drop for Nvml {
@@ -729,6 +837,34 @@ unsafe extern "system" fn adl_malloc(size: i32) -> *mut c_void {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn nvml_uses_full_v1_structs_for_temperature_and_rpm() {
+        assert_eq!(nvml_v1::<NvmlTemperatureInfo>(), 0x0100_000c);
+        assert_eq!(nvml_v1::<NvmlFanSpeedInfo>(), 0x0100_000c);
+        assert_eq!(std::mem::offset_of!(NvmlTemperatureInfo, temperature), 8);
+        assert_eq!(std::mem::offset_of!(NvmlFanSpeedInfo, speed), 8);
+    }
+
+    #[test]
+    fn nvml_keeps_one_sensor_owner_when_a_later_device_is_busy() {
+        let make = |name: &str, load, temperature| VendorReading {
+            name: Some(name.into()),
+            utilization_percent: load,
+            temperature_c: temperature,
+            ..Default::default()
+        };
+        let idle = make("RTX A", Some(0.0), Some(32.0));
+        let busy = make("RTX B", Some(70.0), None);
+        let readings = [None, Some(idle.clone()), Some(busy.clone())];
+        assert_eq!(select_nvml(readings.into_iter().flatten()), Some(busy));
+        let same_load = make("RTX C", Some(0.0), Some(44.0));
+        assert_eq!(
+            select_nvml([idle.clone(), same_load].into_iter()),
+            Some(idle)
+        );
+        assert_eq!(select_nvml(std::iter::empty()), None);
+    }
 
     #[test]
     fn name_trimming_stops_at_nul() {

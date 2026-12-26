@@ -2,6 +2,14 @@
 
 **Status:** complete · 2026-10-24
 
+## 2026-12-26 · Hardware identification
+
+Cache CPU brand and topology, preserving core indices through invalid deltas.
+A 60-second DXGI inventory provides model names without vendor libraries.
+Synthetic fixtures cover reversed Intel/NVIDIA enumeration, zero dedicated
+memory, unavailable and idle engines, and repeated names. The live AMD Ryzen
+7 4700U probe returned eight cores and eight threads with Radeon Graphics.
+
 ## Checklist
 
 - [x] `Snapshot` model in `statline-core` (`Option` = unavailable, never zero)

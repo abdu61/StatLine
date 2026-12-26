@@ -20,8 +20,18 @@ pub struct Snapshot {
     pub processes: Option<ProcessSample>,
 }
 
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct CpuTopology {
+    pub logical: usize,
+    pub physical: Option<usize>,
+    /// Physical cores in the faster and more efficient Windows classes.
+    /// Absent if there aren't exactly two distinct classes.
+    pub hybrid: Option<(usize, usize)>,
+}
+
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct CpuSample {
+    pub topology: CpuTopology,
     /// Busy percentage across all cores, 0..=100.
     pub total_percent: f32,
     /// Busy percentage per logical core, 0..=100. Empty until two samples exist.
@@ -66,13 +76,22 @@ impl MemorySample {
 }
 
 #[derive(Debug, Clone, Default, PartialEq)]
+pub struct GpuAdapter {
+    pub name: String,
+    pub utilization_percent: Option<f32>,
+    pub dedicated_bytes: u64,
+    pub used_bytes: Option<u64>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct GpuSample {
+    pub adapters: Vec<GpuAdapter>,
     /// Busiest engine across adapters, or vendor load when counters are unavailable.
-    pub utilization_percent: f32,
+    pub utilization_percent: Option<f32>,
     /// Dedicated usage and capacity across matching physical adapters.
     pub vram_used_bytes: u64,
     pub vram_total_bytes: u64,
-    /// Adapter name from the vendor driver, when available.
+    /// Source of vendor telemetry. A single adapter can also use its DXGI name.
     pub name: Option<String>,
     pub temperature_c: Option<f32>,
     pub fan_percent: Option<f32>,

@@ -2,6 +2,13 @@
 
 **Status:** in progress · opens, closes and shows the live process table
 
+## 2026-12-26 · Hardware identification
+
+The focused CPU view includes its model, core counts, threads and boost.
+The GPU view can list the utilization and name of each adapter followed by
+separate sensor ownership, readings and clocks. Inspected the dual-adapter
+fixture at 125% and the live CPU view at 100%.
+
 ## Goal
 
 One glance gives the whole picture, without opening a window.

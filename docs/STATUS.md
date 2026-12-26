@@ -1,9 +1,14 @@
 # Status
 
 **Milestone:** M3 complete (tier 1) · M4 complete · M5/M6/M8 in progress
-**Updated:** 2026-12-19
+**Updated:** 2026-12-26
 
 ## Where it stands
+
+CPU identity now includes a brand fallback and Windows core topology. GPU
+identity comes from DXGI even when sensor support is missing. Each detected
+adapter has a separate load and the vendor readings have an owner. See
+[M1](status/M1-metrics.md) and [M7](status/M7-sensors.md).
 
 Dashboard commands now open or restore the same overview from both context
 menus, the tray icon and a second launch. The strip and tray share the
@@ -74,8 +79,8 @@ detail sampling on
   `IOCTL_STORAGE_QUERY_PROPERTY` (5 min cache, volume → disk mapping), battery health,
   temperature and cycle count via `IOCTL_BATTERY_QUERY_INFORMATION` (30 s). GPU vendor
   telemetry rides the 3 s GPU cadence: NVML for NVIDIA, ADL PMLog/Overdrive5 for AMD
-  (temperature, fan, power, clocks). Every source degrades to hidden; they share the
-  process table's surface-visibility gate.
+  (temperature, fan, power, clocks). Unsupported readings stay unavailable.
+  The GPU inventory and utilization also supply the strip.
 - **CPU detail** shows busy time, 1/5/15-minute averages, per-core clocks
   and speed relative to the nominal base. While details are visible, Windows
   processor performance feedback can report speeds above base. Power state

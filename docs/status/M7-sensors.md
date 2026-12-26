@@ -2,6 +2,14 @@
 
 **Status:** live · drive, battery, ACPI and GPU vendor sensors; CPU package temperature needs a driver
 
+## 2026-12-26 · Hardware identification
+
+NVML checks System32 and NVSMI, walks accessible devices and retains readings
+from the busiest responsive device. The temperature API has a legacy fallback.
+The fan RPM call uses the complete versioned structure. Tests cover the ABI,
+selection and ambiguous identities. Intel hybrid and NVIDIA cases are simulated.
+Physical driver validation on those systems remains open.
+
 ## Goal
 
 As much thermal/power data as Windows gives without a kernel driver.
