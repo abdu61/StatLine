@@ -201,3 +201,30 @@ Median wall time was 1.074 ms, mean 4.223 ms and p95 18.742 ms. Working
 set was 17.8 MB and private memory 7.0 MB. Mean CPU was 1.615 ms per tick.
 Median and working set passed the CLI checks. CPU and p95 remained over
 the 1.5 ms and 3 ms targets. This run excludes the detail-only clock query.
+
+## 2026-12-26 · 0.3.0, Windows 11, Ryzen 7 4700U, Radeon Graphics
+
+Visible installed strip, default five metrics and a 1 s timer, 1920 × 1080
+at 100%, left-aligned Start with room by the tray. Cold restart followed
+by 5 s warmup, no details open. Rust 1.100.1 release. Measurements include
+concurrent local build and benchmark activity. The worker for crowded and
+centered layouts was outside this sample.
+
+| Elapsed | Process CPU, one core | Working set | Private bytes |
+|---|---|---|---|
+| 60 s | 0.625% | 33.30 MiB | 14.92 MiB |
+| 120 s | 0.417% | 33.34 MiB | 14.94 MiB |
+| 180 s | 0.373% | 31.89 MiB | 14.91 MiB |
+| 300 s | 0.370% | 27.00 MiB | 14.96 MiB |
+
+The strip stayed visible. CPU exceeded the 0.2% target. The one-minute
+working set exceeded the 30 MB goal. The five-minute sample was below it.
+
+| Sampler only, 1 s | Median | Mean | p95 | CPU/tick | Working set |
+|---|---|---|---|---|---|
+| 300 ticks with compiler activity, 1.100.1 | 1.296 ms | 16.250 ms | 111.209 ms | 1.615 ms | 16.8 MB |
+| 60 ticks after compilation, 1.101.0 | 1.170 ms | 4.399 ms | 21.164 ms | 2.344 ms | 18.2 MB |
+
+Both passed the CLI median and memory checks. CPU/tick and p95 remained
+above the engineering targets. The shorter run overlapped packaging.
+These times include scheduling delays and do not isolate individual providers.

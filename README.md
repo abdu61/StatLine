@@ -27,9 +27,13 @@ then click another to switch the open panel. It runs as a single native executab
 
 ## Features
 
-- **Taskbar strip** - CPU, memory, GPU, disk and a two-line network readout, anchored
-  beside the tray. It is a real child of `Shell_TrayWnd`, so the Start menu cannot cover
-  it and clicking it never steals focus.
+- **Taskbar strip** - choose a preferred side for CPU, memory, GPU, disk and network.
+  With centered Start, StatLine can use the other side when apps fill the bar.
+  It shortens readings and temporarily hides lower-priority metrics as space runs
+  out. A full, vertical or very short taskbar leaves the tray icon available.
+- **Show on the taskbar** - right-click the strip or tray icon, open **Settings**,
+  then choose **CPU only**, **Show all**, or toggle individual readings.
+  The Dashboard keeps all pages. Choose **Compact** for a narrower widget.
 - **Flyout** - click a segment for that module alone: per-core clocks, commit and cache,
   VRAM, per-volume capacity, per-adapter rates.
 - **Companion window** - click rounded dashboard cards to open detail pages.
@@ -37,11 +41,13 @@ then click another to switch the open panel. It runs as a single native executab
   can also click the tray icon or launch StatLine again.
 - **CPU speed** - see the current speed alongside the base clock and the
   percentage above base during boost. Readings reflect the sampling interval.
+  CPU details show physical cores and threads, including the split on supported
+  hybrid CPUs. GPU details list adapters separately and identify the sensor source.
 - **Sensors without a driver** - ACPI thermal zone, drive temperature, battery health and
   cycle count, and GPU telemetry via NVML or ADL when the driver exposes it. Wi-Fi name
   and signal are **off by default**: reading the SSID makes Windows ask for location
-  permission, so it is opt-in in Settings and explained there first. Anything unavailable
-  is hidden, never faked.
+  permission, so it is opt-in in Settings and explained there first. A dash keeps an
+  unavailable reading in place on the taskbar.
 - **Per-app detail** - independent rankings for CPU, private memory and GPU.
   StatLine groups identical executable names and looks up friendly names locally.
   Task Manager can group apps and services differently. The process query runs
@@ -63,8 +69,8 @@ then click another to switch the open panel. It runs as a single native executab
 ## Install
 
 <p>
-  <a href="https://github.com/abdu61/StatLine/releases/latest/download/StatLine-0.2.1-x64.zip">
-    <img src="https://img.shields.io/badge/Download-StatLine%200.2.1%20for%20Windows%2011-2ea043?style=for-the-badge&logo=windows11&logoColor=white" alt="Download StatLine for Windows 11">
+  <a href="https://github.com/abdu61/StatLine/releases/latest/download/StatLine-0.3.0-x64.zip">
+    <img src="https://img.shields.io/badge/Download-StatLine%200.3.0%20for%20Windows%2011-2ea043?style=for-the-badge&logo=windows11&logoColor=white" alt="Download StatLine for Windows 11">
   </a>
 </p>
 
@@ -78,7 +84,7 @@ startup shortcut and saved settings.
 Each release publishes a `.sha256` next to the zip, so you can verify the download:
 
 ```powershell
-Get-FileHash .\StatLine-0.2.1-x64.zip -Algorithm SHA256
+Get-FileHash .\StatLine-0.3.0-x64.zip -Algorithm SHA256
 ```
 
 > **Two things to expect on first run.** The binaries are not code-signed yet, so Windows
@@ -120,9 +126,9 @@ elevated helper.
 
 | | |
 |---|---|
-| **Reads** | Performance counters, local app descriptions, PDH, DXGI, storage and battery IOCTLs, SMBIOS, and read-only registry (theme, CPU name, Windows build) |
+| **Reads** | Performance counters, local app descriptions, taskbar control types and bounds, CPU brand and topology, PDH, DXGI, storage and battery IOCTLs, SMBIOS, and read-only registry (theme, CPU name, Windows build) |
 | **Writes** | `%APPDATA%\StatLine` (settings), `%LOCALAPPDATA%\StatLine\logs`, and an optional per-user `Run` value |
-| **Never** | Admin/UAC, network, telemetry, drivers or services, clipboard, input, screen or document access |
+| **Never** | Admin/UAC, network, telemetry, drivers or services, clipboard, keystroke logging, reading screen pixels or documents |
 | **Location** | Only if you turn on Wi-Fi details. Windows gates the network name behind a location permission prompt; with it off (the default) the app never asks and never reads the SSID |
 
 The full read/write table is in [`docs/ACCESS.md`](docs/ACCESS.md); the policy is in

@@ -6,6 +6,32 @@ All notable changes to StatLine are recorded here. The format follows
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-26
+
+### Taskbar and Settings
+
+- Choose **CPU only**, **Show all**, or individual metrics at the top of
+  Settings. The Dashboard keeps every page. Turning everything off leaves
+  Settings available from the tray.
+- The widget checks for open space around Start, pinned apps, Widgets and the
+  tray. It can use the other side of centered Start, switch to compact readings,
+  temporarily show fewer metrics, or yield to the tray until space returns.
+- Click anywhere in a metric, including the space between its letters and
+  around the meter. Gaps go to the nearest metric. A drag across two metrics
+  cancels the click. Missing readings keep their place with a dash.
+
+### Hardware
+
+- CPU details now include the model, physical cores and threads when available.
+  Windows can also report separate performance and efficiency core counts.
+  On x64 a missing or generic registry name falls back to the CPU brand string.
+- GPU details now list Windows graphics adapters and their individual loads,
+  including integrated graphics. The sensor source is labeled separately on
+  multi-GPU systems. Driver support determines which readings are available.
+- NVIDIA detection checks both supported driver locations and enumerates
+  devices. Fixed the fan RPM request and added support for newer temperature
+  readings. GPU providers can recover after a driver reset.
+
 ## [0.2.1] - 2026-12-19
 
 ### Fixed

@@ -1,12 +1,16 @@
 # Privacy policy
 
-**StatLine 0.2.1 — effective 2026-12-19**
+**StatLine 0.3.0 — effective 2026-12-26**
 
 StatLine is a local system monitor. It does not collect, transmit, sell, or share any
 data. There is no account, no telemetry, no analytics, and no network code in the
 application. It works fully offline.
 
 ## What is processed
+
+To find free space, StatLine can ask Windows UI Automation for control types
+and rectangles on the primary taskbar. It keeps those coordinates in memory
+and does not request app names, window titles or control text for this check.
 
 StatLine reads system performance and sensor data on your machine — CPU, memory, disk,
 GPU, network, battery, thermal and vendor GPU readings — and displays it. Detail

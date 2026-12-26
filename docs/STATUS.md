@@ -14,8 +14,8 @@ Dashboard commands now open or restore the same overview from both context
 menus, the tray icon and a second launch. The strip and tray share the
 top-level menu owner. Version 4 tray callbacks are decoded by event ID.
 
-The 0.2.1 portable build passed 216 automated tests and the online dependency
-checks. An in-place update from 0.2.0 preserved both settings files and the
+The 0.3.0 portable build passed 231 automated tests and the online dependency
+checks. An in-place update from 0.2.1 preserved both settings files and the
 enabled startup command. The new process attached to the Windows 11 taskbar.
 See [M9](status/M9-release.md) for packaging and remaining checks.
 
@@ -110,12 +110,10 @@ detail sampling on
 - **DPI**: process is per-monitor-v2 aware. The strip re-reads the taskbar DPI each tick
   and rebuilds its surface when the scale changes; the companion handles
   `WM_DPICHANGED` with the suggested rectangle and re-renders at the new scale.
-- **Sampling**: 243 µs per `Sampler::sample` in a tight loop with detail providers off;
-  WS ~30 MB, private ~15 MB, handles flat over an hour (338–342). `--bench` uses the
-  median wall sample time (mean/p95 include scheduler preemption). **Visible** idle cost
-  with the strip on screen is 0.39 % of one core — higher than the 0.2 % target, and that
-  is Direct2D drawing, documented in [`adr/0006`](adr/0006-strip-repaint-cost.md).
-  Tray-only measures 0.000 %.
+- **Sampling** on 2026-12-26 measured 0.37% of one core for the visible
+  widget over five minutes on the reference AMD machine. Working set was
+  33.3 MiB after one minute and 27 MiB at five. CPU exceeded the 0.2%
+  target. See the [performance log](ops/perf-log.md) and [ADR 0006](adr/0006-strip-repaint-cost.md).
 - **Lifecycle**: single instance, autostart commands, 1 MB × 3 log rotation, panic hook,
   `--tray-only`. Startup is a per-user `Run` value that only a release `statline.exe`
   may write; debug builds and test harnesses are refused, stale paths are repaired, and
@@ -132,10 +130,8 @@ detail sampling on
 2. **Sensors out of reach**: CPU package/per-core temperature and fan RPM need a kernel
    driver; GPU vendor telemetry is implemented (NVML/ADL), so an NVIDIA machine is only
    needed to exercise that path.
-3. **Packaging, remaining**: the local `v0.1.0` tag. The one-hour soak (125 samples,
-   handles 338–342, WS 25.9–33.1 MB) and `--bench 120` are recorded in
-   `docs/ops/perf-log.md`, `cargo deny check` is green, and both the portable zip and the
-   MSIX build. Signing and the final Store identity are human steps.
+3. **Packaging** for 0.3.0 passed locally for the ZIP and unsigned MSIX.
+   Physical sign-in, long soak and Store signing checks remain outstanding.
 4. **Polish**: physical multi-monitor testing, per-pixel blur behind the flyout (needs a
    composition swapchain). `--safe-mode` and `--reset-settings` exist as diagnostics.
    Verified: a native `tooltips_class32` will not pop for a stacked/child layered window

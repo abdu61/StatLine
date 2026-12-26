@@ -1,6 +1,6 @@
 # M9 — packaging & release
 
-**Status:** 0.2.1 portable and unsigned MSIX builds verified locally. Store signing and extended testing remain open.
+**Status:** 0.3.0 portable and unsigned MSIX builds verified locally. Store signing and extended testing remain open.
 
 ## Goal
 
@@ -27,6 +27,22 @@ Something a stranger can install, trust, and uninstall cleanly.
 - [x] Release `--bench 300` and visible strip measurements in the [performance log](../ops/perf-log.md).
 - [ ] 1-hour soak recorded
 - [x] The public `v0.1.0` tag and release remain available for rollback.
+
+## 0.3.0 verification on 2026-12-26
+
+- Formatting, Clippy, 231 tests, release build and snapshots passed with
+  Rust 1.100.1 and 1.101.0. Online dependency checks passed. Four manual
+  checks were excluded from the automated count. The separate live taskbar
+  control query passed.
+- Rust 1.101.0 local ZIP 469,398 bytes, GUI executable 903,168 bytes
+  (PE subsystem 2) and unsigned MSIX 486,314 bytes. Verified the checksum
+  and unpacked the ZIP. GitHub Actions builds its own ZIP and checksum.
+- Backed up and updated the installed portable 0.2.1 using the 1.100.1
+  local build. Verified startup command, both profile hashes, the Dashboard,
+  all five flyouts, Settings and taskbar layouts. See [M3](M3-strip.md)
+  and the [performance log](../ops/perf-log.md).
+- Outstanding checks include physical Intel/NVIDIA, centered Start on a
+  second system, the hour soak, sign-in, multi-monitor and signed MSIX.
 
 ## 0.2.1 verification on 2026-12-19
 
