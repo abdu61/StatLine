@@ -30,15 +30,16 @@ Something a stranger can install, trust, and uninstall cleanly.
 
 ## 0.3.0 verification on 2026-12-26
 
-- Formatting, Clippy, 231 tests, release build and snapshots passed with
-  Rust 1.100.1 and 1.101.0. Online dependency checks passed. Four manual
+- Formatting, Clippy, 234 tests, release build and snapshots passed with
+  Rust 1.101.0. Online dependency checks passed. Four manual
   checks were excluded from the automated count. The separate live taskbar
   control query passed.
-- Rust 1.101.0 local ZIP 469,398 bytes, GUI executable 903,168 bytes
-  (PE subsystem 2) and unsigned MSIX 486,314 bytes. Verified the checksum
+- Rust 1.101.0 local ZIP 470,135 bytes, GUI executable 904,704 bytes
+  (PE subsystem 2) and unsigned MSIX 486,710 bytes. Verified the checksum
   and unpacked the ZIP. GitHub Actions builds its own ZIP and checksum.
 - Backed up and updated the installed portable 0.2.1 using the 1.100.1
-  local build. Verified startup command, both profile hashes, the Dashboard,
+  local build and then the final 1.101.0 build. Verified startup command,
+  both profile hashes, the Dashboard,
   all five flyouts, Settings and taskbar layouts. See [M3](M3-strip.md)
   and the [performance log](../ops/perf-log.md).
 - Outstanding checks include physical Intel/NVIDIA, centered Start on a

@@ -115,6 +115,9 @@ when that deprecated export is absent. Verified on an AMD APU; values are merged
 the GPU card and the Adapter/Clocks detail rows, and shown by `--probe`.
 
 **Battery**
+Skip rate and device queries on the [Windows no-battery flag](https://learn.microsoft.com/en-us/windows/win32/api/winbase/ns-winbase-system_power_status)
+(128), unknown flags (255) or a percentage outside 0–100. Drop cached details
+when the battery goes away. A valid zero charge is still a battery reading.
 `GetSystemPowerStatus` (percent, AC, seconds left) plus
 `CallNtPowerInformation(SystemBatteryState)` (rate) every tick. Health
 (`BatteryInformation`) and temperature (`BatteryTemperature`) come from

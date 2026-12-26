@@ -121,15 +121,62 @@ pub fn height(_model: &Model, scale: f32) -> f32 {
     DESIGN_HEIGHT * scale
 }
 
-fn nav_y(index: usize) -> f32 {
-    NAV_TOP + index as f32 * NAV_ITEM + if index >= SETTINGS_ITEM { NAV_GAP } else { 0.0 }
+/// Item IDs stay fixed. Only their positions change when a battery is absent.
+/// Drawing, mouse input and keyboard navigation use the same visible order.
+#[derive(Clone, Copy)]
+pub struct Navigation {
+    pub has_battery: bool,
 }
 
-pub fn nav_at(x: f32, y: f32, scale: f32) -> Option<usize> {
-    if x < 0.0 || x >= NAV_WIDTH * scale {
-        return None;
+impl Navigation {
+    fn items(self) -> impl DoubleEndedIterator<Item = usize> {
+        (0..NAV_ITEMS.len()).filter(move |&id| self.has_battery || id != Page::Battery.index())
     }
-    (0..NAV_ITEMS.len()).find(|&i| y >= nav_y(i) * scale && y < (nav_y(i) + NAV_ITEM) * scale)
+
+    pub fn at_position(self, position: usize) -> Option<usize> {
+        self.items().nth(position)
+    }
+
+    pub fn cycle(self, current: usize, backwards: bool) -> usize {
+        // Settings is a separate window (Ctrl+S), not a selectable page.
+        let mut pages = self.items().filter(|&id| id != SETTINGS_ITEM);
+        if backwards {
+            pages.rev().find(|&id| id < current).unwrap_or(ABOUT_ITEM)
+        } else {
+            pages.find(|&id| id > current).unwrap_or(0)
+        }
+    }
+
+    pub fn resolve(self, page: Page) -> Page {
+        if !self.has_battery && page == Page::Battery {
+            Page::Dashboard
+        } else {
+            page
+        }
+    }
+
+    fn nav_y(self, index: usize) -> f32 {
+        let offset = usize::from(!self.has_battery && index > Page::Battery.index());
+        NAV_TOP
+            + (index - offset) as f32 * NAV_ITEM
+            + if index >= SETTINGS_ITEM { NAV_GAP } else { 0.0 }
+    }
+
+    pub fn hit_test(self, x: f32, y: f32, scale: f32) -> Option<usize> {
+        if x < 0.0 || x >= NAV_WIDTH * scale {
+            return None;
+        }
+        self.items()
+            .find(|&i| y >= self.nav_y(i) * scale && y < (self.nav_y(i) + NAV_ITEM) * scale)
+    }
+}
+
+impl Model {
+    pub fn navigation(&self) -> Navigation {
+        Navigation {
+            has_battery: self.has_battery,
+        }
+    }
 }
 
 /// The last unpaired module spans both columns. Clicks use these same bounds.
@@ -145,7 +192,7 @@ fn tile(i: usize, count: usize, w: f32) -> Rect {
 }
 
 pub fn item_at(x: f32, y: f32, scale: f32, width: f32, model: &Model) -> Option<usize> {
-    if let Some(i) = nav_at(x, y, scale) {
+    if let Some(i) = model.navigation().hit_test(x, y, scale) {
         return Some(i);
     }
     let (x, y) = (x / scale, y / scale);
@@ -238,7 +285,7 @@ fn icon(ui: &mut Panel<'_>, index: usize, x: f32, y: f32, color: Color) {
     }
 }
 
-fn nav(ui: &mut Panel<'_>, page: Page, height: f32) {
+fn nav(ui: &mut Panel<'_>, page: Page, height: f32, navigation: Navigation) {
     let p = ui.palette;
     ui.fill((0.0, 0.0, NAV_WIDTH, height), 0.0, p.card.with_alpha(110));
     ui.fill((NAV_WIDTH, 0.0, 1.0, height), 0.0, p.surface_border);
@@ -269,9 +316,14 @@ fn nav(ui: &mut Panel<'_>, page: Page, height: f32) {
         Align::Left,
         p.text_primary,
     );
-    ui.rule(16.0, nav_y(SETTINGS_ITEM) - NAV_GAP * 0.5, NAV_WIDTH - 32.0);
-    for (i, label) in NAV_ITEMS.iter().enumerate() {
-        let top = nav_y(i);
+    ui.rule(
+        16.0,
+        navigation.nav_y(SETTINGS_ITEM) - NAV_GAP * 0.5,
+        NAV_WIDTH - 32.0,
+    );
+    for i in navigation.items() {
+        let label = NAV_ITEMS[i];
+        let top = navigation.nav_y(i);
         let active = i == page.index();
         if active {
             ui.fill(
@@ -581,7 +633,7 @@ pub fn render(
         palette,
         scale,
     };
-    nav(&mut ui, page, h);
+    nav(&mut ui, page, h, model.navigation());
     ui.label(
         page.label(),
         (CONTENT, 16.0, w * 0.48),
@@ -648,27 +700,65 @@ mod tests {
     }
 
     #[test]
-    fn nav_hit_tests_every_item_and_rejects_outside() {
-        let scale = 1.0;
-        for index in 0..NAV_ITEMS.len() {
-            let y = nav_y(index) + 1.0;
-            assert_eq!(nav_at(20.0, y, scale), Some(index), "item {index}");
+    fn visible_positions_and_hit_targets_agree_at_every_dpi() {
+        for has_battery in [false, true] {
+            let nav = Navigation { has_battery };
+            for scale in [1.0, 1.25, 1.5, 2.0] {
+                for (pos, id) in nav.items().enumerate() {
+                    let y = NAV_TOP
+                        + NAV_ITEM * pos as f32
+                        + if id >= SETTINGS_ITEM { NAV_GAP } else { 0.0 };
+                    assert_eq!(nav.at_position(pos), Some(id));
+                    assert_eq!(
+                        nav.hit_test(20.0 * scale, (y + 1.0) * scale, scale),
+                        Some(id)
+                    );
+                    assert_eq!(
+                        nav.hit_test(20.0 * scale, (y + 39.0) * scale, scale),
+                        Some(id)
+                    );
+                }
+                assert_eq!(
+                    nav.hit_test(NAV_WIDTH * scale, NAV_TOP * scale, scale),
+                    None
+                );
+                assert_eq!(nav.hit_test(1.0, (NAV_TOP - 1.0) * scale, scale), None);
+                assert_eq!(
+                    nav.hit_test(1.0, (nav.nav_y(SETTINGS_ITEM) - 1.0) * scale, scale),
+                    None
+                );
+                assert_eq!(
+                    nav.hit_test(1.0, (nav.nav_y(ABOUT_ITEM) + NAV_ITEM) * scale, scale),
+                    None
+                );
+            }
         }
-        assert_eq!(nav_at(NAV_WIDTH + 1.0, NAV_TOP + 1.0, scale), None);
-        assert_eq!(nav_at(20.0, NAV_TOP - 1.0, scale), None);
-        assert_eq!(nav_at(20.0, nav_y(NAV_ITEMS.len()) + 1.0, scale), None);
     }
 
     #[test]
-    fn nav_hit_testing_scales_with_dpi() {
-        let scale = 1.25;
+    fn desktop_skips_battery_in_both_directions_and_recovers_on_removal() {
+        let desktop = Navigation { has_battery: false };
+        let laptop = Navigation { has_battery: true };
+        assert_eq!(desktop.at_position(6), Some(Page::System.index()));
+        assert_eq!(desktop.at_position(7), Some(SETTINGS_ITEM));
+        assert_eq!(desktop.at_position(8), Some(ABOUT_ITEM));
         assert_eq!(
-            nav_at(20.0 * scale, (NAV_TOP + 2.0) * scale, scale),
-            Some(0)
+            desktop.cycle(Page::Network.index(), false),
+            Page::System.index()
         );
         assert_eq!(
-            nav_at(20.0 * scale, (NAV_TOP + NAV_ITEM + 1.0) * scale, scale),
-            Some(1)
+            desktop.cycle(Page::System.index(), true),
+            Page::Network.index()
+        );
+        assert_eq!(desktop.cycle(Page::System.index(), false), ABOUT_ITEM);
+        assert_eq!(desktop.cycle(0, true), ABOUT_ITEM);
+        assert_eq!(desktop.cycle(ABOUT_ITEM, false), 0);
+        assert_eq!(desktop.resolve(Page::Battery), Page::Dashboard);
+        assert_eq!(laptop.resolve(Page::Battery), Page::Battery);
+        assert_eq!(laptop.at_position(6), Some(Page::Battery.index()));
+        assert_eq!(
+            laptop.cycle(Page::Network.index(), false),
+            Page::Battery.index()
         );
     }
 

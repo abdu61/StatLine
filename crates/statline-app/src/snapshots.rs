@@ -457,6 +457,31 @@ pub fn run(dir: &Path) -> Result<(), Box<dyn std::error::Error>> {
         surface.save_png_over(&path, Color::rgb(0x1F, 0x1F, 0x1F))?;
         written.push(path);
 
+        let mut desktop = snapshot.clone();
+        desktop.battery = None;
+        for (page, name) in [
+            (Page::Dashboard, "dashboard-desktop-100.png"),
+            (Page::Cpu, "dashboard-desktop-cpu-100.png"),
+        ] {
+            let model = flyout::model_focused(
+                &desktop,
+                &history,
+                page.focus(),
+                statline_core::units::UnitSystem::Binary,
+            );
+            dashboard::render(
+                &mut surface,
+                &mut renderer.text,
+                &palette,
+                &model,
+                scale,
+                page,
+            );
+            let path = dir.join(name);
+            surface.save_png_over(&path, Color::rgb(0x1F, 0x1F, 0x1F))?;
+            written.push(path);
+        }
+
         let model = flyout::model_focused(
             &snapshot,
             &history,

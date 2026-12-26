@@ -2,6 +2,14 @@
 
 **Status:** in progress · overview window with live cards and the process table
 
+## 2026-12-26 · PCs without a battery
+
+Dashboard, details and sidebar omit Battery when readings are unavailable.
+Clicks and Ctrl+number follow the visible order. Ctrl+Tab cycles available
+pages in either direction and Ctrl+S opens Settings. An open Battery page
+returns to Dashboard if the battery disappears. Reviewed synthetic desktop
+overview and CPU captures, and tested sidebar hit targets at four DPIs.
+
 ## 2026-12-26 · Taskbar controls
 
 Settings starts with **Show on the taskbar** and offers **CPU only**,

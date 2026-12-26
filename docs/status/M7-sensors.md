@@ -2,6 +2,12 @@
 
 **Status:** live · drive, battery, ACPI and GPU vendor sensors; CPU package temperature needs a driver
 
+## 2026-12-26 · Desktop power status
+
+Windows flags 128 and 255 and percentages over 100 suppress the battery
+sample and extra device queries. Tests cover empty and full charge,
+absent and unknown batteries, cached health expiration and replacement.
+
 ## 2026-12-26 · Hardware identification
 
 NVML checks System32 and NVSMI, walks accessible devices and retains readings

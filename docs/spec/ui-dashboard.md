@@ -37,7 +37,9 @@ accent colour.
 - **GPU** — utilization, VRAM, and vendor temperature/fan/power when available.
 - **Disk** — capacity/rate card, then per-volume used/total and temperature rows.
 - **Network** — compact down/up card, then per-adapter rates and session totals.
-- **Battery / System** — the two always-on cards, ordered for the page. The System page
+- **Battery / System** — hide Battery in the sidebar and cards when no valid reading
+  exists. Reflow the grid and use the same visible order for clicks and shortcuts.
+  If the current Battery page disappears, return to the overview. The System page
   adds the Windows edition/build, computer name and process count.
 - **About** — version, privacy statement, settings/log folders, licence, and what the
   sensor stack does and does not provide.

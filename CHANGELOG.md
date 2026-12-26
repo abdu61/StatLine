@@ -10,8 +10,13 @@ All notable changes to StatLine are recorded here. The format follows
 
 ### Taskbar and Settings
 
+- The taskbar stays visible behind the readings. Smaller labels and values
+  leave more room for the meters and your apps. Hover highlights the text.
+- PCs without a battery skip battery queries beyond Windows power status.
+  The Battery page and card disappear and System takes the available space.
+  Keyboard shortcuts follow the visible pages.
 - Choose **CPU only**, **Show all**, or individual metrics at the top of
-  Settings. The Dashboard keeps every page. Turning everything off leaves
+  Settings. The Dashboard keeps all available pages. Turning everything off leaves
   Settings available from the tray.
 - The widget checks for open space around Start, pinned apps, Widgets and the
   tray. It can use the other side of centered Start, switch to compact readings,

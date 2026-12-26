@@ -33,12 +33,13 @@ then click another to switch the open panel. It runs as a single native executab
   out. A full, vertical or very short taskbar leaves the tray icon available.
 - **Show on the taskbar** - right-click the strip or tray icon, open **Settings**,
   then choose **CPU only**, **Show all**, or toggle individual readings.
-  The Dashboard keeps all pages. Choose **Compact** for a narrower widget.
+  The Dashboard keeps all available pages. Choose **Compact** for a narrower widget.
 - **Flyout** - click a segment for that module alone: per-core clocks, commit and cache,
   VRAM, per-volume capacity, per-adapter rates.
 - **Companion window** - click rounded dashboard cards to open detail pages.
   Right-click the strip and choose **Dashboard** to open or restore it. You
-  can also click the tray icon or launch StatLine again.
+  can also click the tray icon or launch StatLine again. On PCs without a battery,
+  the Battery page and card disappear and the other controls move up.
 - **CPU speed** - see the current speed alongside the base clock and the
   percentage above base during boost. Readings reflect the sampling interval.
   CPU details show physical cores and threads, including the split on supported

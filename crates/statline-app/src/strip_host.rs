@@ -639,23 +639,16 @@ pub fn set_safe_mode(enabled: bool) {
     with_host(|host| host.sampler.set_safe_mode(enabled));
 }
 
-/// Next/previous nav index, wrapping around the item list.
-pub fn cycle_index(current: usize, count: usize, backwards: bool) -> usize {
-    if count == 0 {
-        return 0;
-    }
-    if backwards {
-        (current + count - 1) % count
-    } else {
-        (current + 1) % count
-    }
-}
-
 /// Keyboard handling for the companion window.
 ///
 /// `Ctrl+Tab`/`Ctrl+Shift+Tab` cycle pages, `Ctrl+1..9` jump to a nav item, and
 /// `Ctrl+S` opens settings. `Esc` is handled by the window itself.
-pub fn handle_companion_key(key: u32, ctrl: bool, current: usize) {
+pub fn handle_companion_key(
+    key: u32,
+    ctrl: bool,
+    current: usize,
+    nav: statline_ui::dashboard::Navigation,
+) {
     const VK_TAB: u32 = 0x09;
     const VK_S: u32 = 0x53;
     const VK_1: u32 = 0x31;
@@ -670,12 +663,13 @@ pub fn handle_companion_key(key: u32, ctrl: bool, current: usize) {
     }
     if key == VK_TAB {
         let shift = window::shift_pressed();
-        let count = statline_ui::dashboard::NAV_ITEMS.len();
-        select_dashboard_item(cycle_index(current, count, shift));
+        select_dashboard_item(nav.cycle(current, shift));
         return;
     }
     if (VK_1..=VK_9).contains(&key) {
-        select_dashboard_item((key - VK_1) as usize);
+        if let Some(id) = nav.at_position((key - VK_1) as usize) {
+            select_dashboard_item(id);
+        }
     }
 }
 
@@ -1029,15 +1023,6 @@ mod tests {
     #[test]
     fn tooltip_degrades_to_the_app_name() {
         assert_eq!(tooltip_text(&[]), APP_NAME);
-    }
-
-    #[test]
-    fn cycling_wraps_in_both_directions() {
-        assert_eq!(cycle_index(0, 10, false), 1);
-        assert_eq!(cycle_index(9, 10, false), 0);
-        assert_eq!(cycle_index(0, 10, true), 9);
-        assert_eq!(cycle_index(5, 10, true), 4);
-        assert_eq!(cycle_index(3, 0, false), 0);
     }
 
     #[test]

@@ -17,6 +17,7 @@ use windows::Win32::System::Power::{
     IOCTL_BATTERY_QUERY_INFORMATION, IOCTL_BATTERY_QUERY_TAG, SYSTEM_BATTERY_STATE,
     SYSTEM_POWER_STATUS, SystemBatteryState,
 };
+use windows::Win32::System::WindowsProgramming::{BATTERY_FLAG_NO_BATTERY, BATTERY_FLAG_UNKNOWN};
 use windows::core::PCWSTR;
 
 /// Battery reading, or `None` on a machine without one.
@@ -33,10 +34,20 @@ pub fn battery() -> Option<BatteryReading> {
     let mut status = SYSTEM_POWER_STATUS::default();
     // SAFETY: `status` is a valid out-parameter.
     unsafe { GetSystemPowerStatus(&mut status) }.ok()?;
+    reading_from_status(status, battery_rate)
+}
 
-    // BatteryFlag 255 means "no system battery".
-    let present = status.BatteryFlag != 255 && status.BatteryLifePercent != 255;
-    if !present {
+fn reading_from_status(
+    status: SYSTEM_POWER_STATUS,
+    rate: impl FnOnce() -> Option<i32>,
+) -> Option<BatteryReading> {
+    // BatteryFlag 255 means unknown. Otherwise bit 7 explicitly reports
+    // no system battery, even if firmware leaves a numeric percentage.
+    let flags = u32::from(status.BatteryFlag);
+    if flags == BATTERY_FLAG_UNKNOWN
+        || flags & BATTERY_FLAG_NO_BATTERY != 0
+        || status.BatteryLifePercent > 100
+    {
         return None;
     }
 
@@ -52,7 +63,7 @@ pub fn battery() -> Option<BatteryReading> {
         percent,
         on_ac,
         seconds_left,
-        rate_mw: battery_rate(),
+        rate_mw: rate(),
     })
 }
 
@@ -268,6 +279,44 @@ fn battery_rate() -> Option<i32> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn absent_or_unreadable_battery_skips_rate_query() {
+        for (flag, percent) in [
+            (128, 0),
+            (128, 100),
+            (136, 50),
+            (255, 42),
+            (1, 101),
+            (1, 255),
+        ] {
+            let status = SYSTEM_POWER_STATUS {
+                BatteryFlag: flag,
+                BatteryLifePercent: percent,
+                ACLineStatus: 1,
+                ..Default::default()
+            };
+            assert!(reading_from_status(status, || panic!("unexpected rate query")).is_none());
+        }
+    }
+
+    #[test]
+    fn ac_power_and_zero_charge_do_not_imply_a_missing_battery() {
+        for (flag, percent) in [(0, 50), (4, 0), (9, 99), (1, 100)] {
+            let status = SYSTEM_POWER_STATUS {
+                BatteryFlag: flag,
+                BatteryLifePercent: percent,
+                ACLineStatus: 1,
+                BatteryLifeTime: 900,
+                ..Default::default()
+            };
+            let reading = reading_from_status(status, || Some(2000)).unwrap();
+            assert_eq!(reading.percent, f32::from(percent));
+            assert!(reading.on_ac);
+            assert_eq!(reading.seconds_left, None);
+            assert_eq!(reading.rate_mw, Some(2000));
+        }
+    }
 
     #[test]
     fn battery_percent_is_in_range_when_present() {

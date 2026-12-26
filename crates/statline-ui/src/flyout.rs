@@ -108,6 +108,7 @@ pub struct CoreReadout {
 #[derive(Debug, Clone, Default)]
 pub struct Model {
     pub header: String,
+    pub has_battery: bool,
     pub rows: Vec<Row>,
     /// Focused-module lines under the first card (volumes, adapters).
     pub detail_rows: Vec<DetailRow>,
@@ -625,7 +626,7 @@ pub fn model_with_units(
         }
     });
 
-    // Battery and System stay visible in every focused view. The System page
+    // Available status cards stay visible in every focused view. The System page
     // puts its own card first; everything else keeps Battery then System.
     if focus == Some(Focus::System) {
         rows.extend(system_row);
@@ -786,6 +787,7 @@ pub fn model_with_units(
 
     Model {
         header,
+        has_battery: snapshot.battery.is_some(),
         rows,
         detail_rows,
         cores,
@@ -1291,6 +1293,20 @@ mod tests {
             "detail: {}",
             battery.detail
         );
+    }
+
+    #[test]
+    fn desktop_status_uses_system_without_an_empty_battery_card() {
+        let mut snapshot = snapshot();
+        snapshot.thermal = Some(statline_core::model::ThermalSample { system_c: 60.0 });
+        for focus in [None, Some(Focus::Cpu), Some(Focus::System)] {
+            let model = model_focused(&snapshot, &History::default(), focus, UnitSystem::Binary);
+            assert!(!model.has_battery);
+            assert!(model.rows.iter().all(|row| row.label != "Battery"));
+            assert!(model.rows.iter().any(|row| row.label == "System"));
+        }
+        snapshot.battery = Some(BatterySample::default());
+        assert!(model(&snapshot, &History::default()).has_battery);
     }
 
     #[test]

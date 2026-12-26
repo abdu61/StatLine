@@ -218,9 +218,7 @@ pub(crate) fn build_model(settings: &Settings) -> settings::Model {
                 "Windows may ask for location access to show the Wi-Fi name.",
             ))
         } else if settings.appearance.mica {
-            Some(String::from(
-                "Mica can increase GPU use and shorten battery life.",
-            ))
+            Some(String::from("Mica can increase GPU and power use."))
         } else {
             None
         },

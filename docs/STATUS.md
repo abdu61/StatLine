@@ -7,7 +7,8 @@
 
 The 0.3.0 widget leaves the taskbar visible, including on hover. At 100% it
 measures 213 × 40 pixels with five metrics. All 8,520 pixels route to the
-widget. The dashboard and keyboard navigation omit Battery on desktop PCs.
+widget. When Windows reports no battery, the dashboard and keyboard navigation
+omit Battery. Missing batteries invalidate the cached health information.
 
 CPU identity now includes a brand fallback and Windows core topology. GPU
 identity comes from DXGI even when sensor support is missing. Each detected

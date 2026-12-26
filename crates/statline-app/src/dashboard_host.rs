@@ -236,6 +236,10 @@ impl Dashboard {
         history: &flyout::History,
     ) {
         with_companion(|window| {
+            self.page = dashboard::Navigation {
+                has_battery: snapshot.battery.is_some(),
+            }
+            .resolve(self.page);
             // Strip hover also runs the host tick. Reuse an unchanged page.
             if !window.canvas.dirty
                 && window.page == self.page
@@ -301,7 +305,7 @@ impl FrameHandler for Companion {
                         let width = window.canvas.surface.as_ref()?.width() as f32;
                         dashboard::item_at(x, y, scale, width, &window.model)
                     } else {
-                        dashboard::nav_at(x, y, scale)
+                        window.model.navigation().hit_test(x, y, scale)
                     }
                 });
                 // Release the window borrow before a page switch can redraw it.
@@ -310,8 +314,10 @@ impl FrameHandler for Companion {
                 }
             }
             FrameEvent::Key { key, ctrl } => {
-                if let Some(index) = with_companion(|window| window.page.index()) {
-                    crate::strip_host::handle_companion_key(key, ctrl, index);
+                if let Some((index, nav)) =
+                    with_companion(|window| (window.page.index(), window.model.navigation()))
+                {
+                    crate::strip_host::handle_companion_key(key, ctrl, index, nav);
                 }
             }
             FrameEvent::AppearanceChanged => {
