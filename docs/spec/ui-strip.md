@@ -8,7 +8,7 @@ The strip is the product. Everything else is optional depth.
 ┌──────────────┬────────┬────────┬────────┬────────┐
 │  ↓ ↑  NET    │ ◉ CPU  │ ▤ MEM  │ ▦ GPU  │ ⛁ DISK │   ~40 dip tall
 │ 1.2M / 84K   │  23%   │  62%   │  8%    │  4%    │
-│              │ ▁▂▃▂▅  │ ▅▅▆▇█  │ ▁▁▂▁▁  │ ▁▁▁▂▁  │   meter strip, 2 dip
+│              │ ▁▂▃▂▅  │ ▅▅▆▇█  │ ▁▁▂▁▁  │ ▁▁▁▂▁  │   meter strip, 2.5 DIP
 └──────────────┴────────┴────────┴────────┴────────┘
 ```
 
@@ -16,18 +16,19 @@ The strip is the product. Everything else is optional depth.
   for each type so a reading or an unavailable provider cannot shift the others.
 - Comfortable uses an 8 DIP vertical inset and Compact uses 14 DIP. Both shrink
   the inset for short bars and cap the strip at 40 DIP. Below 26 DIP use the tray.
-- Horizontal padding is 4 DIP or 2 DIP in Compact. Minimum widths are 40 and 32 DIP
+- Horizontal padding is 4 DIP or 2 DIP in Compact. Minimum widths are 36 and 30 DIP
   respectively. Split the 2 DIP gap between adjacent targets.
-- Hover uses an 8 DIP corner radius.
+- Leave the taskbar visible. Use an alpha floor of 1/255 to keep every pixel
+  clickable. Hover changes the label or network text to the accent colour.
 
 ## Typography (Segoe UI Variable, DirectWrite)
 
 | Element | Size / weight | Colour |
 |---|---|---|
-| Label ("CPU") | 9 DIP, semibold, centred | muted |
-| Value ("23%") | 12 dip, semibold, tabular figures | primary text |
+| Label ("CPU") | 8.5 DIP, semibold, centred | muted |
+| Value ("23%") | 11 dip, semibold, tabular figures | primary text |
 | Unit ("/s") | 9 dip, regular | muted |
-| Net row | 10 DIP semibold for ↓/↑ values | primary |
+| Net row | 9.5 DIP semibold for ↓/↑ values | primary |
 
 Numeric values use tabular figures so digits do not jitter between frames.
 
@@ -44,7 +45,7 @@ Numeric values use tabular figures so digits do not jitter between frames.
 
 | Style | Rendering |
 |---|---|
-| `bar` (default) | 2 dip tall, full width of the segment, track at 12 % text colour |
+| `bar` (default) | 2.5 DIP high, rounded to pixels, 3 DIP horizontal inset |
 | `spark` | 16 sample sparkline, 1 dip stroke + 6 % fill |
 | `none` | text only, most compact |
 
@@ -52,7 +53,7 @@ Numeric values use tabular figures so digits do not jitter between frames.
 
 | State | Behaviour |
 |---|---|
-| Hover | segment background at 16% accent colour, 8 DIP radius |
+| Hover | accent text over the taskbar |
 | Pressed | 12 % |
 | Unavailable module | an em dash keeps enabled targets in position |
 | Paused | strip keeps last values at 40 % opacity, tooltip says "Paused" |
@@ -61,7 +62,7 @@ Numeric values use tabular figures so digits do not jitter between frames.
 ## Interaction
 
 - Left click on a segment → the flyout opens focused on that module: only its card,
-  its detail rows (per-core bars, volumes, adapters), plus System and Battery. CPU,
+  its detail rows (per-core bars, volumes, adapters), plus System and any available Battery status. CPU,
   GPU and Memory show the matching process table. Click another segment to switch.
 - A click includes the surrounding padding and half of each gap. Press and
   release must refer to the same visible metric.

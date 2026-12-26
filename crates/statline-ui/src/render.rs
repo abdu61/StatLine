@@ -17,15 +17,15 @@ pub struct StripMetrics {
 }
 
 fn label_style(scale: f32) -> TextStyle {
-    TextStyle::new(9.0 * scale, true, Align::Center)
+    TextStyle::new(8.5 * scale, true, Align::Center)
 }
 
 fn value_style(scale: f32) -> TextStyle {
-    TextStyle::new(12.0 * scale, true, Align::Center)
+    TextStyle::new(11.0 * scale, true, Align::Center)
 }
 
 fn stacked_style(scale: f32) -> TextStyle {
-    TextStyle::new(10.0 * scale, true, Align::Left)
+    TextStyle::new(9.5 * scale, true, Align::Left)
 }
 
 fn segment_widths(
@@ -35,7 +35,7 @@ fn segment_widths(
     compact: bool,
 ) -> Vec<f32> {
     let padding = if compact { space::XXS } else { space::XS } * scale;
-    let min_width = if compact { 32.0 } else { 40.0 } * scale;
+    let min_width = if compact { 30.0 } else { 36.0 } * scale;
 
     segments
         .iter()
@@ -171,25 +171,17 @@ pub fn render(
     surface.begin(background.with_alpha(background.a.max(1)));
 
     let short = height < 30.0 * scale;
-    let meter_height = (2.0 * scale).round().max(1.0);
-    let mut label = label_style(scale);
-    let mut value = value_style(scale);
-    if short {
-        label.size = 8.5 * scale;
-        value.size = 11.0 * scale;
-    }
+    let meter_height = (2.5 * scale).round().max(1.0);
+    let label = label_style(scale);
+    let value = value_style(scale);
     let mut rects = Vec::with_capacity(segments.len());
     let mut x = 0.0;
     let mut target_left = 0.0;
 
     for (index, (segment, segment_width)) in segments.iter().zip(widths.iter().copied()).enumerate()
     {
-        let plate = if hovered == Some(index) {
-            palette.accent_for(0.20)
-        } else {
-            palette.hover.scaled_alpha(0.55)
-        };
-        surface.fill_round_rect(x, 0.0, segment_width, height, 8.0 * scale, plate);
+        // Keep Explorer's backdrop visible even under the cursor.
+        let highlight = hovered == Some(index);
 
         if let Some(extra) = segment.extra.as_ref() {
             // Stacked segment: two values, no label, no meter.
@@ -202,34 +194,43 @@ pub fn render(
             let left = x + padding;
             let content = segment_width - padding * 2.0;
             let line_height = (height / 2.0).min(15.0 * scale);
+            let ink = if highlight {
+                palette.accent
+            } else {
+                palette.text_primary
+            };
             let top = height / 2.0 - line_height;
             let _ = text.draw(
                 surface,
                 &segment.value,
                 (left, top, content, line_height),
                 style,
-                palette.text_primary,
+                ink,
             );
             let _ = text.draw(
                 surface,
                 extra,
                 (left, height / 2.0, content, line_height),
                 style,
-                palette.text_primary,
+                ink,
             );
         } else {
             // Centre the two text baselines as a unit. A shorter taskbar
             // drops the decorative meter before squeezing either text line.
             let label_top = ((height - if short { 26.0 } else { 31.0 } * scale) / 2.0).max(0.0);
-            let value_top = label_top + if short { 10.0 } else { 11.0 } * scale;
-            let meter_top = (height - meter_height - 2.0 * scale).round();
+            let value_top = label_top + 10.0 * scale;
+            let meter_top = (height - meter_height - 1.5 * scale).round();
 
             let _ = text.draw(
                 surface,
                 segment.label,
                 (x, label_top, segment_width, 13.0 * scale),
                 label,
-                palette.text_muted,
+                if highlight {
+                    palette.accent
+                } else {
+                    palette.text_muted
+                },
             );
             let tone = segment
                 .percent
@@ -244,8 +245,9 @@ pub fn render(
             );
 
             if let Some(percent) = segment.percent.filter(|_| !short) {
-                let left = x + space::XS * scale;
-                let content = segment_width - 2.0 * space::XS * scale;
+                let inset = (3.0 * scale).round();
+                let left = x + inset;
+                let content = segment_width - 2.0 * inset;
                 let meter_tone = if segment.critical > 0.0 && percent >= segment.critical {
                     palette.critical
                 } else if segment.warn > 0.0 && percent >= segment.warn {
@@ -401,6 +403,14 @@ mod tests {
                         .chunks_exact(4)
                         .all(|pixel| pixel[3] > 0)
                 );
+                // Neither the normal nor hovered area gets a visible plate.
+                // The single alpha step is required for WindowFromPoint.
+                let pixels = surface.pixels_rgba();
+                let y = surface.height() as usize / 2;
+                for &(left, _) in &drawn.segments {
+                    let offset = (y * surface.width() as usize + left as usize + 1) * 4;
+                    assert_eq!(pixels[offset + 3], 1);
+                }
                 assert_eq!(drawn.width, size.width);
                 assert_eq!(drawn.segments.len(), slots.len());
                 for x in 0..surface.width() {

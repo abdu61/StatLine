@@ -2,6 +2,14 @@
 
 **Status:** complete for v1 · strip is a parented child of `Shell_TrayWnd` (tier 1)
 
+## 2026-12-26 · Transparent strip
+
+Removed the visible plates in both states. Labels use 8.5 DIP and values
+11 DIP. Rounded meters get 2.5 DIP. The visible five-metric widget now
+uses 213 × 40 pixels at 100%, freeing 19 pixels. Verified all 8,520 points
+with WindowFromPoint and inspected light, dark, compact and live captures.
+The 500-frame drawing test at 125% averaged 812.5 µs CPU per frame.
+
 ## 2026-12-26 · Layout and input
 
 - Tested centered and left-aligned app groups, Widgets, tray expansion,

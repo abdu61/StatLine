@@ -5,6 +5,10 @@
 
 ## Where it stands
 
+The 0.3.0 widget leaves the taskbar visible, including on hover. At 100% it
+measures 213 × 40 pixels with five metrics. All 8,520 pixels route to the
+widget. The dashboard and keyboard navigation omit Battery on desktop PCs.
+
 CPU identity now includes a brand fallback and Windows core topology. GPU
 identity comes from DXGI even when sensor support is missing. Each detected
 adapter has a separate load and the vendor readings have an owner. See
@@ -14,7 +18,7 @@ Dashboard commands now open or restore the same overview from both context
 menus, the tray icon and a second launch. The strip and tray share the
 top-level menu owner. Version 4 tray callbacks are decoded by event ID.
 
-The 0.3.0 portable build passed 231 automated tests and the online dependency
+The 0.3.0 portable build passed 234 automated tests and the online dependency
 checks. An in-place update from 0.2.1 preserved both settings files and the
 enabled startup command. The new process attached to the Windows 11 taskbar.
 See [M9](status/M9-release.md) for packaging and remaining checks.
@@ -26,14 +30,14 @@ only runs while one of those surfaces is open.
 
 ```
 strip hosted by Shell_TrayWnd (tier 1)
-strip 232x40 at (1449,1036) presented=true tier=child
+strip 213x40 at (1468,1036) presented=true tier=child
 detail sampling on
 ```
 
 ## Working
 
-- **Strip**: network first, then CPU / MEM / GPU / DISK with meters, hover plate per
-  segment, right-click menu, parented into the taskbar (`WS_CHILD`), `WM_MOUSEACTIVATE`
+- **Strip**: network first, then CPU / MEM / GPU / DISK with meters, transparent background
+  and accent text on hover, right-click menu, parented into the taskbar (`WS_CHILD`), `WM_MOUSEACTIVATE`
   suppressed, hides for fullscreen and a hidden taskbar, recreates after an Explorer
   restart via the app message window. Topmost popup remains as an automatic fallback.
   The widget uses fixed slots, continuous hit regions and two densities.
