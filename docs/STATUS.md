@@ -60,8 +60,9 @@ detail sampling on
   the CPU averaging interval and uses an ellipsis for long display names.
 - **Settings**: a framed window from the tray menu, the strip menu, or the companion nav,
   with theme, accent presets, sampler interval, byte units, Mica, strip placement,
-  start-with-Windows and per-module strip visibility. Wi-Fi and strip order each
-  update their own row. Mica and settings errors use a fixed-height footer.
+  start-with-Windows and per-module strip visibility. The first section has
+  CPU only and Show all presets. Reordering rotates the visible metrics and
+  keeps hidden slots in place. Mica and settings errors use a fixed-height footer.
   Changes apply live and are saved atomically to `%APPDATA%\StatLine\settings.json`;
   unknown keys are ignored.
 - **Packaging**: portable zip script (exe, README, changelog, privacy/access docs,

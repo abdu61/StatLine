@@ -2,9 +2,9 @@
 
 use crate::dashboard_host::FrameCanvas;
 use crate::strip_host;
-use statline_config::{INTERVALS_MS, Settings};
+use statline_config::{INTERVALS_MS, Modules, Order, Settings, Slot};
 use statline_render::Renderer;
-use statline_ui::settings;
+use statline_ui::settings::{self, Action};
 use statline_win::window::{FrameEvent, FrameHandler, FrameOptions};
 use statline_win::{HWND, autostart, paths, taskbar, theme, window};
 use std::cell::{Cell, RefCell};
@@ -29,6 +29,7 @@ struct SettingsWindow {
     settings: Settings,
     path: PathBuf,
     model: settings::Model,
+    client_width: f32,
 }
 
 fn with_window<T>(action: impl FnOnce(&mut SettingsWindow) -> T) -> Option<T> {
@@ -102,123 +103,113 @@ fn open() -> windows::core::Result<()> {
         settings,
         path,
         model,
+        client_width: 0.0,
     }));
     window::show_frame(hwnd);
     log::info!("settings window opened");
     Ok(())
 }
 
-/// Apply the change for one settings row.
-///
-/// Rows are addressed by their position in [`build_model`], so the two must be
-/// kept in the same order. A test walks every row and fails if its index has no
-/// handler or changes nothing. Index 8 ("Start with Windows") is handled by the
-/// caller because it can fail; it still reports success here so the test sees it
-/// as present.
-fn cycle_setting(settings: &mut Settings, index: usize) -> bool {
-    match index {
-        0 => settings.appearance.theme = settings.appearance.theme.next(),
-        1 => {
-            settings.general.update_interval_ms = next_interval(settings.general.update_interval_ms)
+/// Return only selected slots so hidden metrics never appear in the order preview.
+fn selected_order(modules: &Modules) -> Order {
+    let mut order = modules.order.normalized();
+    order.slots.retain(|slot| match slot {
+        Slot::Cpu => modules.cpu,
+        Slot::Memory => modules.memory,
+        Slot::Gpu => modules.gpu,
+        Slot::Disk => modules.disk,
+        Slot::Network => modules.network,
+    });
+    order
+}
+
+fn change_setting(settings: &mut Settings, action: Action) {
+    let appearance = &mut settings.appearance;
+    let general = &mut settings.general;
+    let modules = &mut settings.modules;
+    match action {
+        Action::CpuOnly | Action::ShowAll => {
+            let all = action == Action::ShowAll;
+            modules.cpu = true;
+            modules.memory = all;
+            modules.gpu = all;
+            modules.disk = all;
+            modules.network = all;
         }
-        2 => settings.general.units = settings.general.units.next(),
-        3 => settings.appearance.temperature = settings.appearance.temperature.next(),
-        4 => settings.appearance.density = settings.appearance.density.next(),
-        5 => settings.appearance.accent = settings.appearance.accent.next(),
-        6 => settings.appearance.mica = !settings.appearance.mica,
-        7 => settings.general.strip_placement = settings.general.strip_placement.next(),
-        8 => settings.general.run_at_startup = !settings.general.run_at_startup,
-        9 => settings.general.wifi_details = !settings.general.wifi_details,
-        10 => settings.modules.order.rotate(),
-        11 => settings.modules.cpu = !settings.modules.cpu,
-        12 => settings.modules.memory = !settings.modules.memory,
-        13 => settings.modules.gpu = !settings.modules.gpu,
-        14 => settings.modules.disk = !settings.modules.disk,
-        15 => settings.modules.network = !settings.modules.network,
-        _ => return false,
+        Action::Cpu => modules.cpu = !modules.cpu,
+        Action::Memory => modules.memory = !modules.memory,
+        Action::Gpu => modules.gpu = !modules.gpu,
+        Action::Disk => modules.disk = !modules.disk,
+        Action::Network => modules.network = !modules.network,
+        Action::Placement => general.strip_placement = general.strip_placement.next(),
+        Action::Size => appearance.density = appearance.density.next(),
+        Action::Order => {
+            let mut enabled = selected_order(modules);
+            if enabled.slots.len() < 2 {
+                return;
+            }
+            // Leave hidden slots in place, so every click changes the visible order.
+            modules.order = modules.order.normalized();
+            enabled.rotate();
+            let visible = modules
+                .order
+                .slots
+                .iter_mut()
+                .filter(|slot| enabled.slots.contains(slot));
+            for (slot, &next) in visible.zip(&enabled.slots) {
+                *slot = next;
+            }
+        }
+        Action::Theme => appearance.theme = appearance.theme.next(),
+        Action::Accent => appearance.accent = appearance.accent.next(),
+        Action::Mica => appearance.mica = !appearance.mica,
+        Action::Interval => general.update_interval_ms = next_interval(general.update_interval_ms),
+        Action::Units => general.units = general.units.next(),
+        Action::Temperature => appearance.temperature = appearance.temperature.next(),
+        Action::Wifi => general.wifi_details = !general.wifi_details,
+        Action::Startup => general.run_at_startup = !general.run_at_startup,
     }
-    true
 }
 
-fn on_off(value: bool) -> String {
-    String::from(if value { "On" } else { "Off" })
-}
+pub(crate) fn build_model(settings: &Settings) -> settings::Model {
+    use settings::Value::{Choice, ReadOnly, Switch};
 
-fn build_model(settings: &Settings) -> settings::Model {
+    let modules = &settings.modules;
+    let general = &settings.general;
+    let appearance = &settings.appearance;
+    let order = selected_order(modules);
+    let order_value = match order.slots.len() {
+        0 => ReadOnly("All hidden".into()),
+        1 => ReadOnly(order.describe()),
+        _ => Choice(order.describe()),
+    };
     settings::Model {
         rows: vec![
-            settings::Row {
-                label: "Theme",
-                value: String::from(settings.appearance.theme.label()),
-            },
-            settings::Row {
-                label: "Update interval",
-                value: format!("{} ms", settings.general.update_interval_ms),
-            },
-            settings::Row {
-                label: "Units",
-                value: String::from(settings.general.units.label()),
-            },
-            settings::Row {
-                label: "Temperature",
-                value: String::from(settings.appearance.temperature.label()),
-            },
-            settings::Row {
-                label: "Strip density",
-                value: String::from(settings.appearance.density.label()),
-            },
-            settings::Row {
-                label: "Accent",
-                value: String::from(settings.appearance.accent.label()),
-            },
-            settings::Row {
-                label: "Mica window effect",
-                value: String::from(if settings.appearance.mica {
-                    "On"
-                } else {
-                    "Off"
-                }),
-            },
-            settings::Row {
-                label: "Strip placement",
-                value: String::from(settings.general.strip_placement.label()),
-            },
-            settings::Row {
-                label: "Start with Windows",
-                value: String::from(if settings.general.run_at_startup {
-                    "On"
-                } else {
-                    "Off"
-                }),
-            },
-            settings::Row {
-                label: "Wi-Fi name & signal",
-                value: on_off(settings.general.wifi_details),
-            },
-            settings::Row {
-                label: "Strip order",
-                value: settings.modules.order.normalized().describe(),
-            },
-            settings::Row {
-                label: "Strip CPU",
-                value: on_off(settings.modules.cpu),
-            },
-            settings::Row {
-                label: "Strip memory",
-                value: on_off(settings.modules.memory),
-            },
-            settings::Row {
-                label: "Strip GPU",
-                value: on_off(settings.modules.gpu),
-            },
-            settings::Row {
-                label: "Strip disk",
-                value: on_off(settings.modules.disk),
-            },
-            settings::Row {
-                label: "Strip network",
-                value: on_off(settings.modules.network),
-            },
+            (Action::Cpu, Switch(modules.cpu)),
+            (Action::Memory, Switch(modules.memory)),
+            (Action::Gpu, Switch(modules.gpu)),
+            (Action::Disk, Switch(modules.disk)),
+            (Action::Network, Switch(modules.network)),
+            (
+                Action::Placement,
+                Choice(general.strip_placement.label().into()),
+            ),
+            (Action::Size, Choice(appearance.density.label().into())),
+            (Action::Order, order_value),
+            (Action::Theme, Choice(appearance.theme.label().into())),
+            (Action::Accent, Choice(appearance.accent.label().into())),
+            (Action::Mica, Switch(appearance.mica)),
+            (
+                Action::Interval,
+                Choice(format!("{} ms", general.update_interval_ms)),
+            ),
+            (Action::Units, Choice(general.units.label().into())),
+            (
+                Action::Temperature,
+                Choice(appearance.temperature.label().into()),
+            ),
+            (Action::Wifi, Switch(general.wifi_details)),
+            (Action::Startup, Switch(general.run_at_startup)),
         ],
         warning: if settings.general.wifi_details {
             // The only setting that triggers an operating-system prompt, so it
@@ -233,17 +224,19 @@ fn build_model(settings: &Settings) -> settings::Model {
         } else {
             None
         },
-        footer: String::from("Click a row to change \u{00b7} Esc closes"),
     }
 }
 
 impl SettingsWindow {
-    fn click(&mut self, y: f32) {
-        let Some(index) = settings::row_at(&self.model, y, self.canvas.scale) else {
+    fn click(&mut self, x: f32, y: f32) {
+        let Some(action) =
+            settings::hit_test(&self.model, x, y, self.client_width, self.canvas.scale)
+        else {
             return;
         };
         let mut next = self.settings.clone();
-        if !cycle_setting(&mut next, index) {
+        change_setting(&mut next, action);
+        if next == self.settings {
             return;
         }
         // A failed write must not silently apply a setting that disappears
@@ -288,11 +281,12 @@ impl FrameHandler for SettingsWindow {
 
     fn on_event(_hwnd: HWND, event: FrameEvent) {
         match event {
-            FrameEvent::Click { y, .. } => {
-                with_window(|window| window.click(y));
+            FrameEvent::Click { x, y } => {
+                with_window(|window| window.click(x, y));
             }
             FrameEvent::Paint(paint) => {
                 with_window(|window| {
+                    window.client_width = paint.width as f32;
                     let design = (settings::width(1.0), settings::height(&window.model, 1.0));
                     window
                         .canvas
@@ -344,36 +338,61 @@ mod tests {
         assert_eq!(next_interval(137), INTERVALS_MS[1]);
     }
 
-    /// Every row the settings page draws must have a handler at its own index.
-    ///
-    /// The list and the `match index` are written separately, so inserting a row
-    /// without shifting the arms makes a click change the wrong setting — silent,
-    /// and easy to miss in a screenshot.
     #[test]
-    fn every_settings_row_has_a_handler() {
+    fn each_settings_row_changes_its_own_displayed_value() {
         let model = build_model(&Settings::default());
-        assert!(
-            !model.rows.is_empty(),
-            "the settings page must draw its rows"
-        );
-
-        for (index, row) in model.rows.iter().enumerate() {
+        assert_eq!(model.rows.len(), 16);
+        for (index, (action, value)) in model.rows.iter().enumerate() {
             let mut settings = Settings::default();
-            assert!(
-                cycle_setting(&mut settings, index),
-                "row {index} ({}) has no handler",
-                row.label
-            );
-            assert_ne!(
-                build_model(&settings).rows[index].value,
-                row.value,
-                "row {index} ({}) did not update its own value",
-                row.label
-            );
+            change_setting(&mut settings, *action);
+            let changed = build_model(&settings);
+            assert_eq!(*action, changed.rows[index].0);
+            assert_ne!(*value, changed.rows[index].1, "{action:?}");
         }
+    }
 
-        // One past the end must be rejected rather than clamping to the last row.
+    #[test]
+    fn presets_only_change_module_visibility_and_preserve_order() {
         let mut settings = Settings::default();
-        assert!(!cycle_setting(&mut settings, model.rows.len()));
+        settings.modules.order.rotate();
+        settings.appearance.mica = true;
+        settings.general.run_at_startup = true;
+        let original = settings.clone();
+        change_setting(&mut settings, Action::CpuOnly);
+        assert_eq!(selected_order(&settings.modules).slots, [Slot::Cpu]);
+        assert!(
+            build_model(&settings)
+                .rows
+                .contains(&(Action::Order, settings::Value::ReadOnly("CPU".into())))
+        );
+        change_setting(&mut settings, Action::Cpu);
+        assert!(selected_order(&settings.modules).slots.is_empty());
+        assert!(build_model(&settings).rows.contains(&(
+            Action::Order,
+            settings::Value::ReadOnly("All hidden".into())
+        )));
+        change_setting(&mut settings, Action::ShowAll);
+        assert_eq!(settings, original);
+    }
+
+    #[test]
+    fn order_rotates_selected_metrics_without_moving_hidden_slots() {
+        let mut settings = Settings::default();
+        change_setting(&mut settings, Action::CpuOnly);
+        change_setting(&mut settings, Action::Gpu);
+        let old = settings.clone();
+        change_setting(&mut settings, Action::Order);
+        assert_eq!(
+            settings.modules.order.slots,
+            [
+                Slot::Network,
+                Slot::Gpu,
+                Slot::Memory,
+                Slot::Cpu,
+                Slot::Disk
+            ],
+        );
+        change_setting(&mut settings, Action::Order);
+        assert_eq!(settings, old);
     }
 }

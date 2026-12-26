@@ -2,6 +2,17 @@
 
 **Status:** in progress · overview window with live cards and the process table
 
+## 2026-12-26 · Taskbar controls
+
+Settings starts with **Show on the taskbar** and offers **CPU only**,
+**Show all**, and five individually labeled switches. The side is a preference
+when space is tight. The ordering preview includes only enabled metrics.
+Presets preserve the saved order and the Dashboard keeps all pages.
+
+Checked the click map with scaled previews and on the live window. Verified
+CPU alone, hiding the final reading, restoring all five, switching size and
+placement, and returning to the original profile with matching file hashes.
+
 ## Goal
 
 The place to configure and to explore, in one window.

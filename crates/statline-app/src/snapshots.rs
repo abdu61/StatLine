@@ -558,78 +558,8 @@ pub fn run(dir: &Path) -> Result<(), Box<dyn std::error::Error>> {
     {
         use statline_ui::settings as settings_ui;
 
-        let model = settings_ui::Model {
-            rows: vec![
-                settings_ui::Row {
-                    label: "Theme",
-                    value: String::from("System"),
-                },
-                settings_ui::Row {
-                    label: "Update interval",
-                    value: String::from("1000 ms"),
-                },
-                settings_ui::Row {
-                    label: "Units",
-                    value: String::from("Binary (KiB)"),
-                },
-                settings_ui::Row {
-                    label: "Temperature",
-                    value: String::from("Celsius (°C)"),
-                },
-                settings_ui::Row {
-                    label: "Strip density",
-                    value: String::from("Comfortable"),
-                },
-                settings_ui::Row {
-                    label: "Accent",
-                    value: String::from("System"),
-                },
-                settings_ui::Row {
-                    label: "Mica window effect",
-                    value: String::from("Off"),
-                },
-                settings_ui::Row {
-                    label: "Strip placement",
-                    value: String::from("Right"),
-                },
-                settings_ui::Row {
-                    label: "Start with Windows",
-                    value: String::from("Off"),
-                },
-                settings_ui::Row {
-                    label: "Wi-Fi name & signal",
-                    value: String::from("Off"),
-                },
-                settings_ui::Row {
-                    label: "Strip order",
-                    value: String::from(
-                        "Network \u{00b7} CPU \u{00b7} Memory \u{00b7} GPU \u{00b7} Disk",
-                    ),
-                },
-                settings_ui::Row {
-                    label: "Strip CPU",
-                    value: String::from("On"),
-                },
-                settings_ui::Row {
-                    label: "Strip memory",
-                    value: String::from("On"),
-                },
-                settings_ui::Row {
-                    label: "Strip GPU",
-                    value: String::from("On"),
-                },
-                settings_ui::Row {
-                    label: "Strip disk",
-                    value: String::from("On"),
-                },
-                settings_ui::Row {
-                    label: "Strip network",
-                    value: String::from("On"),
-                },
-            ],
-            warning: None,
-            footer: String::from("Click a row to change \u{00b7} Esc closes"),
-        };
+        let mut settings = statline_config::Settings::default();
+        let model = crate::settings_host::build_model(&settings);
         let palette = Palette::for_theme(true, Color::rgb(0x4C, 0xC2, 0xFF));
 
         for (name, scale) in [("100", 1.0_f32), ("125", 1.25)] {
@@ -643,17 +573,8 @@ pub fn run(dir: &Path) -> Result<(), Box<dyn std::error::Error>> {
         }
 
         // Mica on: the row reads On and the resource warning appears.
-        let mut mica = model.clone();
-        if let Some(row) = mica
-            .rows
-            .iter_mut()
-            .find(|row| row.label == "Mica window effect")
-        {
-            row.value = String::from("On");
-        }
-        mica.warning = Some(String::from(
-            "Mica can increase GPU use and shorten battery life.",
-        ));
+        settings.appearance.mica = true;
+        let mica = crate::settings_host::build_model(&settings);
         let scale = 1.25_f32;
         let width = settings_ui::width(scale).ceil() as u32;
         let height = settings_ui::height(&mica, scale).ceil() as u32;
@@ -661,6 +582,25 @@ pub fn run(dir: &Path) -> Result<(), Box<dyn std::error::Error>> {
         settings_ui::render(&mut surface, &mut renderer.text, &palette, &mica, scale);
         let path = dir.join("settings-dark-125-mica.png");
         surface.save_png_over(&path, Color::rgb(0x1F, 0x1F, 0x1F))?;
+        written.push(path);
+
+        // A shorter, wider client exercises the fitted scale and right-aligned presets.
+        settings.appearance.mica = false;
+        settings.modules = statline_config::Modules {
+            memory: false,
+            gpu: false,
+            disk: false,
+            network: false,
+            ..Default::default()
+        };
+        let cpu_only = crate::settings_host::build_model(&settings);
+        let scale = 0.9;
+        let palette = Palette::light(Color::rgb(0x4C, 0xC2, 0xFF));
+        let height = settings_ui::height(&cpu_only, scale).ceil() as u32;
+        let mut surface = renderer.surface(520, height)?;
+        settings_ui::render(&mut surface, &mut renderer.text, &palette, &cpu_only, scale);
+        let path = dir.join("settings-light-cpu-only.png");
+        surface.save_png(&path)?;
         written.push(path);
     }
     // Light mode, warm-up and long labels exercise the same clipping and
