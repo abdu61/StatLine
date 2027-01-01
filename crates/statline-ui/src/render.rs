@@ -200,14 +200,14 @@ pub fn render(
                 palette.text_primary
             };
             let top = height / 2.0 - line_height;
-            let _ = text.draw(
+            let _ = text.draw_strip(
                 surface,
                 &segment.value,
                 (left, top, content, line_height),
                 style,
                 ink,
             );
-            let _ = text.draw(
+            let _ = text.draw_strip(
                 surface,
                 extra,
                 (left, height / 2.0, content, line_height),
@@ -221,7 +221,7 @@ pub fn render(
             let value_top = label_top + 10.0 * scale;
             let meter_top = (height - meter_height - 1.5 * scale).round();
 
-            let _ = text.draw(
+            let _ = text.draw_strip(
                 surface,
                 segment.label,
                 (x, label_top, segment_width, 13.0 * scale),
@@ -236,7 +236,7 @@ pub fn render(
                 .percent
                 .map(|percent| palette.value_color(percent, segment.warn, segment.critical))
                 .unwrap_or(palette.text_primary);
-            let _ = text.draw(
+            let _ = text.draw_strip(
                 surface,
                 &segment.value,
                 (x, value_top, segment_width, 17.0 * scale),

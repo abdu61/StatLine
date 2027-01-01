@@ -2,6 +2,12 @@
 
 **Status:** in progress · Direct2D strip and snapshot rendering are live
 
+## 2027-01-01
+
+The strip retains 16 DirectWrite layouts, keyed by text, style and box size.
+Text measurements look up borrowed keys. A regression test compares cached
+and direct rendering from 100% to 200% scaling, including clipping and hover.
+
 ## 2026-12-26 · Strip rendering
 
 The live widget and snapshots share static widths, 8 DIP rounded segments,

@@ -2,6 +2,12 @@
 
 **Status:** complete for v1 · strip is a parented child of `Shell_TrayWnd` (tier 1)
 
+## 2027-01-01
+
+All 20 strip PNGs were identical after enabling text layout reuse. Over
+11 paired runs of 500 redraws each at 125% DPI, median CPU per redraw
+fell from 750 to 531 µs and wall time from 1.042 to 0.929 ms.
+
 ## 2026-12-26 · Transparent strip
 
 Removed the visible plates in both states. Labels use 8.5 DIP and values

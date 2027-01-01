@@ -1,9 +1,13 @@
 # Status
 
 **Milestone:** M3 complete (tier 1) · M4 complete · M5/M6/M8 in progress
-**Updated:** 2026-12-26
+**Updated:** 2027-01-01
 
 ## Where it stands
+
+The strip now reuses up to 16 DirectWrite layouts. All 20 strip snapshots
+matched the reference. At 125% scaling the median CPU cost per redraw fell
+from 750 µs to 531 µs in paired release measurements.
 
 The 0.3.0 widget leaves the taskbar visible, including on hover. At 100% it
 measures 213 × 40 pixels with five metrics. All 8,520 pixels route to the
