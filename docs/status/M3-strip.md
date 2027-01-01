@@ -4,6 +4,16 @@
 
 ## 2027-01-01
 
+In 0.4.3 the taskbar shows download and upload speeds without activity
+bars. Each line centers in its fixed slot. The pair centers vertically
+over the full strip height. Only the dashboard uses the peak of the
+traffic history. The strip skips that scan and the extra meter drawing.
+A pixel test checks unequal rates at four heights and four display
+scales, including the space previously reserved for the bars. The
+vertical margins differed by at most one pixel locally. The Network
+dashboard and empty, single-app and busy flyout PNGs matched 0.4.2.
+One release run of 500 frames at 125% averaged 625 µs CPU per redraw.
+
 In 0.4.2 download and upload get equal-width bars on the same baseline
 as CPU, Memory, GPU and Disk. Their scale comes from the existing graph
 history (60 samples). No additional counters, queries or timers.

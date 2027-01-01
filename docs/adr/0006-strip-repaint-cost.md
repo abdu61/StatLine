@@ -145,3 +145,9 @@ share one peak over at most 60 samples. Draw up to four extra rounded
 rectangles in the existing frame. Skip the bars on short taskbars. There
 is no extra sampling, animation timer, text measurement or layout cache.
 The [strip measurements](../status/M3-strip.md) cover the drawing cost.
+
+In 0.4.3 the taskbar drops the two activity bars. Their relative scale
+was hard to interpret next to the utilization meters. Centering the
+existing speed labels over the full height removes the history scan
+and the extra drawing calls from the strip. Dashboard graphs retain
+their common scale.

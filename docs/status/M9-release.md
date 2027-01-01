@@ -1,6 +1,6 @@
 # M9 — packaging & release
 
-**Status:** 0.4.2 portable and unsigned MSIX builds verified locally. Store signing and extended testing remain open.
+**Status:** 0.4.3 portable and unsigned MSIX builds verified locally. Store signing and extended testing remain open.
 
 ## Goal
 
@@ -27,6 +27,16 @@ Something a stranger can install, trust, and uninstall cleanly.
 - [x] Release `--bench 300` and visible strip measurements in the [performance log](../ops/perf-log.md).
 - [ ] 1-hour soak recorded
 - [x] The public `v0.1.0` tag and release remain available for rollback.
+
+## 0.4.3 verification on 2027-01-01
+
+- Rust 1.101.0 passed formatting, Clippy, 259 automated tests, release
+  build, snapshots and dependency checks. Seven manual tests were excluded
+  from the automated count.
+- Verified the 509,056-byte local ZIP checksum, extracted the
+  989,184-byte executable and built the unsigned 521,338-byte MSIX.
+- Backed up and updated the installed 0.4.2. Verified settings and
+  window hashes, the startup command and continued transfer tracking.
 
 ## 0.4.2 verification on 2027-01-01
 

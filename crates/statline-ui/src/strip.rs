@@ -21,10 +21,8 @@ pub struct Segment {
     pub value: String,
     /// Optional second line, drawn under the first, in place of the label.
     pub extra: Option<String>,
-    /// Resource utilization, 0.0..=100.0.
+    /// Meter fill, 0.0..=100.0. `None` hides the meter.
     pub percent: Option<f32>,
-    /// Download and upload as fractions of their shared recent peak.
-    pub network_activity: Option<[f32; 2]>,
     /// Warning threshold for the value/meter colour (0 disables it).
     pub warn: f32,
     /// Critical threshold for the value/meter colour (0 disables it).
@@ -69,7 +67,6 @@ impl Segment {
             value,
             extra: None,
             percent,
-            network_activity: None,
             warn,
             critical,
             width_sample,
@@ -126,7 +123,7 @@ pub fn segments_ordered(
     visible: VisibleModules,
     order: Option<&[&str]>,
 ) -> Vec<Segment> {
-    build_segments(snapshot, units, visible, order, false, 0.0)
+    build_segments(snapshot, units, visible, order, false)
 }
 
 /// Reserve the user's enabled positions even while a counter warms up, a
@@ -136,9 +133,8 @@ pub fn live_segments(
     units: UnitSystem,
     visible: VisibleModules,
     order: Option<&[&str]>,
-    network_peak: f32,
 ) -> Vec<Segment> {
-    build_segments(snapshot, units, visible, order, true, network_peak)
+    build_segments(snapshot, units, visible, order, true)
 }
 
 /// Default sequence. Custom orders may omit slots or include a duplicate.
@@ -150,7 +146,6 @@ fn build_segments(
     mut visible: VisibleModules,
     order: Option<&[&str]>,
     reserve: bool,
-    network_peak: f32,
 ) -> Vec<Segment> {
     let mut segments = Vec::with_capacity(DEFAULT_ORDER.len());
     // Consume the local visibility flags once. Following a partial custom
@@ -159,7 +154,7 @@ fn build_segments(
         let (label, enabled, percent) = match name {
             "Network" => {
                 if std::mem::take(&mut visible.network) && (reserve || snapshot.network.is_some()) {
-                    segments.push(network_segment(snapshot, units, network_peak));
+                    segments.push(network_segment(snapshot, units));
                 }
                 continue;
             }
@@ -195,7 +190,7 @@ fn build_segments(
     segments
 }
 
-fn network_segment(snapshot: &Snapshot, units: UnitSystem, network_peak: f32) -> Segment {
+fn network_segment(snapshot: &Snapshot, units: UnitSystem) -> Segment {
     let (value, extra) = match snapshot.network.as_ref() {
         Some(network) => (
             format!("↓ {}", format_rate_short(network.rx_bytes_per_sec, units)),
@@ -208,16 +203,6 @@ fn network_segment(snapshot: &Snapshot, units: UnitSystem, network_peak: f32) ->
         value,
         extra: Some(extra),
         percent: None,
-        network_activity: snapshot.network.as_ref().map(|network| {
-            let rates = [
-                network.rx_bytes_per_sec as f32,
-                network.tx_bytes_per_sec as f32,
-            ]
-            .map(|v| if v.is_finite() { v.max(0.0) } else { 0.0 });
-            // A preview or first frame may not have any history yet.
-            let peak = network_peak.max(1.0).max(rates[0]).max(rates[1]);
-            rates.map(|v| v / peak)
-        }),
         warn: 0.0,
         critical: 0.0,
         width_sample: match units {
@@ -258,33 +243,6 @@ mod tests {
         assert_eq!(segments[1].value, "23%");
         assert_eq!(segments[2].value, "50%");
         assert_eq!(segments[0].percent, None);
-    }
-
-    #[test]
-    fn activity_uses_the_same_recent_peak_for_both_rates() {
-        let history = crate::flyout::History {
-            download: vec![0.0, 256.0, f32::NAN],
-            upload: vec![512.0, 128.0],
-            ..Default::default()
-        };
-        let peak = history.network_peak();
-        assert_eq!(peak, 512.0);
-        let activity = |down, up, peak| {
-            let snapshot = Snapshot {
-                network: Some(NetworkSample {
-                    rx_bytes_per_sec: down,
-                    tx_bytes_per_sec: up,
-                    ..Default::default()
-                }),
-                ..Default::default()
-            };
-            network_segment(&snapshot, UnitSystem::Binary, peak).network_activity
-        };
-        assert_eq!(activity(256.0, 128.0, peak), Some([0.5, 0.25]));
-        assert_eq!(activity(0.0, 512.0, peak), Some([0.0, 1.0]));
-        assert_eq!(activity(1024.0, 256.0, 0.0), Some([1.0, 0.25]));
-        assert_eq!(activity(0.0, 0.0, 0.0), Some([0.0, 0.0]));
-        assert_eq!(activity(-1.0, f64::INFINITY, peak), Some([0.0, 0.0]));
     }
 
     #[test]
@@ -471,7 +429,6 @@ mod tests {
                 ..Default::default()
             },
             Some(&["GPU", "GPU", "Disk", "Network"]),
-            0.0,
         );
         assert_eq!(
             slots.iter().map(|s| s.label).collect::<Vec<_>>(),
@@ -483,7 +440,6 @@ mod tests {
                 .all(|s| s.percent.is_none() && s.value.ends_with('—'))
         );
         assert_eq!(slots[1].extra.as_deref(), Some("↑ —"));
-        assert_eq!(slots[1].network_activity, None);
     }
 
     #[test]
@@ -500,7 +456,7 @@ mod tests {
             (UnitSystem::Binary, "↓ 1.18M"),
             (UnitSystem::Decimal, "↓ 1.24M"),
         ] {
-            let mut net = network_segment(&snapshot, units, 0.0);
+            let mut net = network_segment(&snapshot, units);
             net.compact_rate();
             assert_eq!(net.value, expected);
             assert_eq!(net.extra.as_deref(), Some("↑ 512B"));

@@ -1,6 +1,6 @@
 # Privacy policy
 
-**StatLine 0.4.2 — effective 2027-01-01**
+**StatLine 0.4.3 — effective 2027-01-01**
 
 StatLine processes readings locally and works offline. It never sends data
 to anyone. There are no accounts, telemetry or analytics.

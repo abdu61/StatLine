@@ -20,8 +20,8 @@ pub struct History {
 }
 
 impl History {
-    /// Both taskbar activity bars and the Network graphs use this scale.
-    pub fn network_peak(&self) -> f32 {
+    /// Compare the dashboard's two traffic graphs on a common scale.
+    fn network_peak(&self) -> f32 {
         self.download
             .iter()
             .chain(&self.upload)

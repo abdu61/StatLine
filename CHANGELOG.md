@@ -6,6 +6,16 @@ All notable changes to StatLine are recorded here. The format follows
 
 ## [Unreleased]
 
+## [0.4.3] - 2027-01-01
+
+### Taskbar
+
+- Network shows just the download and upload speeds, centered together
+  over the full height of the widget. The two unlabeled bars are gone.
+  CPU, memory, GPU and disk keep their meters.
+- Click Network for the three busiest apps or open the dashboard to see
+  the download and upload graphs.
+
 ## [0.4.2] - 2027-01-01
 
 ### Taskbar

@@ -8,18 +8,17 @@ The strip is the product. Everything else is optional depth.
 ┌──────────────┬────────┬────────┬────────┬────────┐
 │ ↓ 1.18 MiB/s │  CPU   │  MEM   │  GPU   │  DISK  │   ~40 dip tall
 │ ↑ 82.0 KiB/s │  23%   │  62%   │  8%    │  4%    │
-│ ▰▰▱▱  ▰▱▱▱   │ ▰▱▱▱▱  │ ▰▰▰▱▱  │ ▰▱▱▱▱  │ ▰▱▱▱▱  │   meter strip, 2.5 DIP
+│              │ ▰▱▱▱▱  │ ▰▰▰▱▱  │ ▰▱▱▱▱  │ ▰▱▱▱▱  │   meter strip, 2.5 DIP
 └──────────────┴────────┴────────┴────────┴────────┘
 ```
 
 - Network goes first by default. Reserve fixed slots based on the widest sample
   for each type so a reading or an unavailable provider cannot shift the others.
-  Center each Network reading horizontally within its slot. Line up the two
-  readings with the heading and percentage of neighboring modules.
-- Put two equal bars on the same baseline as the other meters, download
-  on the left and upload on the right. Both use the highest rate in
-  either direction over the last 60 samples, as on the Network dashboard.
-  Zero traffic shows empty tracks. Hide all meters below 30 DIP.
+  Center each Network reading horizontally within its slot. Center the two
+  lines vertically as a pair over the entire slot, including the space
+  used by the other widgets' meters. Network shows speeds only.
+- CPU, Memory, GPU and Disk show utilization bars when the strip is at
+  least 30 DIP tall.
 - Comfortable uses an 8 DIP vertical inset and Compact uses 14 DIP. Both shrink
   the inset for short bars and cap the strip at 40 DIP. Below 26 DIP use the tray.
 - Horizontal padding is 4 DIP or 2 DIP in Compact. Minimum widths are 36 and 30 DIP
@@ -42,8 +41,7 @@ Numeric values use tabular figures so digits do not jitter between frames.
 
 - Dark and light palettes derived from the Windows theme (`AppsUseLightTheme`).
 - Accent from the system accent colour, with a per-module override.
-- All meters use the same accent by default. Network activity stays in
-  the accent colour even when either direction reaches its recent peak.
+- All utilization meters use the same accent by default.
 - Warning thresholds: ≥ 85 % switches the value to the warning colour; ≥ 95 % to the
   critical colour. Thresholds configurable, colours from the palette.
 

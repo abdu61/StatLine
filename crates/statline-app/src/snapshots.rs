@@ -219,13 +219,7 @@ pub fn run(dir: &Path) -> Result<(), Box<dyn std::error::Error>> {
     std::fs::create_dir_all(dir)?;
     let mut renderer = Renderer::new()?;
     let snapshot = synthetic();
-    let segments = strip::live_segments(
-        &snapshot,
-        Default::default(),
-        Default::default(),
-        None,
-        2_480_000.0,
-    );
+    let segments = strip::segments(&snapshot);
 
     let mut written = Vec::new();
 
@@ -306,13 +300,7 @@ pub fn run(dir: &Path) -> Result<(), Box<dyn std::error::Error>> {
                 net.tx_bytes_per_sec = 0.0;
             }
         }
-        let mut live = strip::live_segments(
-            &sample,
-            Default::default(),
-            Default::default(),
-            None,
-            2_480_000.0,
-        );
+        let mut live = strip::segments(&sample);
         let metrics = render::fit(&mut renderer.text, &mut live, 1.0, available, compact);
         let height = match name {
             "compact-meters" => 34,

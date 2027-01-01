@@ -213,17 +213,8 @@ impl Host {
             self.dashboard
                 .refresh(&mut self.renderer, &snapshot, self.flyout.history());
         }
-        let mut segments = strip::live_segments(
-            &snapshot,
-            self.units,
-            self.modules,
-            Some(&self.order),
-            if self.modules.network {
-                self.flyout.history().network_peak()
-            } else {
-                0.0
-            },
-        );
+        let mut segments =
+            strip::live_segments(&snapshot, self.units, self.modules, Some(&self.order));
         self.update_tray_tooltip(&segments);
         if segments.is_empty() || self.user_hidden {
             self.set_visible(false);

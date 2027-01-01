@@ -51,11 +51,9 @@ then click another to switch the open panel. It runs as a single native executab
   and signal are **off by default**: reading the SSID makes Windows ask for location
   permission, so it is opt-in in Settings and explained there first. A dash keeps an
   unavailable reading in place on the taskbar.
-- **Network** - compare download and upload graphs on the same scale. The
-  taskbar bars show download on the left and upload on the right. They share
-  the highest rate from either direction over the last 60 samples. The
-  flyout reserves three rows for the busiest apps by combined speed.
-  Select **Dashboard ↗** for a longer list that fits the window. Windows socket
+- **Network** - read download (↓) and upload (↑) speeds directly on the taskbar.
+  Click the widget to see three rows for the busiest apps by combined speed.
+  Select **Dashboard ↗** for graphs on a shared scale and a longer list. Windows socket
   readings include local traffic, so they can differ from adapter speeds.
   If Windows restricts live readings, StatLine shows available connection
   speeds or counts. It never prompts for administrator access.
@@ -87,8 +85,8 @@ then click another to switch the open panel. It runs as a single native executab
 ## Install
 
 <p>
-  <a href="https://github.com/abdu61/StatLine/releases/latest/download/StatLine-0.4.2-x64.zip">
-    <img src="https://img.shields.io/badge/Download-StatLine%200.4.2%20for%20Windows%2011-2ea043?style=for-the-badge&logo=windows11&logoColor=white" alt="Download StatLine for Windows 11">
+  <a href="https://github.com/abdu61/StatLine/releases/latest/download/StatLine-0.4.3-x64.zip">
+    <img src="https://img.shields.io/badge/Download-StatLine%200.4.3%20for%20Windows%2011-2ea043?style=for-the-badge&logo=windows11&logoColor=white" alt="Download StatLine for Windows 11">
   </a>
 </p>
 
@@ -102,7 +100,7 @@ startup shortcut and saved settings.
 Each release publishes a `.sha256` next to the zip, so you can verify the download:
 
 ```powershell
-Get-FileHash .\StatLine-0.4.2-x64.zip -Algorithm SHA256
+Get-FileHash .\StatLine-0.4.3-x64.zip -Algorithm SHA256
 ```
 
 > **Two things to expect on first run.** The binaries are not code-signed yet, so Windows
