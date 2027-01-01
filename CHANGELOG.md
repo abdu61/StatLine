@@ -6,6 +6,19 @@ All notable changes to StatLine are recorded here. The format follows
 
 ## [Unreleased]
 
+## [0.4.1] - 2027-01-01
+
+### Taskbar and dashboard
+
+- Center the two Network readings in their taskbar slot and align them with
+  the adjacent metrics, including in Compact mode.
+- Keep three app rows in the Network flyout as traffic changes. Open
+  **Dashboard ↗** for a longer list that fits the window. When Wi-Fi
+  details are enabled, the network name fills its space as it arrives.
+- Keep an open flyout steady when a temporary tray icon shifts the widget slightly.
+- Keep Battery and System on the dashboard overview and their own pages.
+  Other pages and focused flyouts now give that space back to the selected metric.
+
 ## [0.4.0] - 2027-01-01
 
 ### Network and disk
