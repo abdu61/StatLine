@@ -137,3 +137,11 @@ event IDs, up to 16 buffers of 64 KiB and bounded PID maps. A six-second
 live run saw 3–4 active apps per interval. Closing the worker and logger
 took 2.59 ms. The sampler releases them outside the control lock. Only
 use the owner-table poll as a fallback. No tracing runs on the strip alone.
+
+## 2027-01-01 · Network activity on the strip
+
+Reuse the two rate histories already kept for the dashboard. Both bars
+share one peak over at most 60 samples. Draw up to four extra rounded
+rectangles in the existing frame. Skip the bars on short taskbars. There
+is no extra sampling, animation timer, text measurement or layout cache.
+The [strip measurements](../status/M3-strip.md) cover the drawing cost.

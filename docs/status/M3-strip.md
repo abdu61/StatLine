@@ -4,6 +4,17 @@
 
 ## 2027-01-01
 
+In 0.4.2 download and upload get equal-width bars on the same baseline
+as CPU, Memory, GPU and Disk. Their scale comes from the existing graph
+history (60 samples). No additional counters, queries or timers.
+Verified the meter row and the short-bar text-only layout in pixel
+tests at 100%, 125%, 150% and 200%. Reviewed live 125% taskbar captures
+with changing traffic as well as idle, asymmetric and Compact snapshots.
+Across 32 paired runs at 125% (500 frames per run), median CPU time
+per redraw was 688 µs on 0.4.1 and 734 µs on 0.4.2. Individual runs
+ranged from 500–938 µs and 469–1063 µs respectively. This benchmark
+covers drawing and segment creation, excluding sampling and presentation.
+
 In 0.4.1 both Network readings center in the existing slot and share
 the adjacent modules' text area. A Direct2D pixel test checks idle
 readings at 100%, 125%, 150% and 200%. Reviewed full and compact

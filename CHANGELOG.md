@@ -6,6 +6,16 @@ All notable changes to StatLine are recorded here. The format follows
 
 ## [Unreleased]
 
+## [0.4.2] - 2027-01-01
+
+### Taskbar
+
+- Network now has two activity bars aligned with the other taskbar meters.
+  The left bar shows download and the right shows upload. Both use the
+  highest rate seen in either direction over the last 60 samples.
+- The Network widget keeps its size and click target. On short taskbars,
+  all meters hide together to keep the text readable.
+
 ## [0.4.1] - 2027-01-01
 
 ### Taskbar and dashboard

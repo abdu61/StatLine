@@ -5,13 +5,15 @@
 
 ## Where it stands
 
-The 0.4.1 taskbar centers both Network readings. The Network flyout
+The 0.4.2 taskbar puts download and upload meters under the centered
+Network readings on the same baseline as the other meters. Both use
+the dashboard's recent peak over 60 samples. The Network flyout
 reserves three app rows. The dashboard shows as many as fit, up to 12.
 Battery and System readings appear on the overview and their own pages.
 See [M3](status/M3-strip.md), [M5](status/M5-flyout.md) and
 [M6](status/M6-dashboard.md).
 
-The 0.4.1 build passed 259 automated tests, dependency checks, ZIP and
+The 0.4.2 build passed 261 automated tests, dependency checks, ZIP and
 unsigned MSIX packaging. Updating the installed app preserved its settings,
 startup and running totals. See [M9](status/M9-release.md).
 

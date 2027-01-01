@@ -19,6 +19,18 @@ pub struct History {
     pub upload: Vec<f32>,
 }
 
+impl History {
+    /// Both taskbar activity bars and the Network graphs use this scale.
+    pub fn network_peak(&self) -> f32 {
+        self.download
+            .iter()
+            .chain(&self.upload)
+            .copied()
+            .filter(|rate| rate.is_finite())
+            .fold(1.0, f32::max)
+    }
+}
+
 /// The module a strip segment belongs to, used to focus the matching card.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Focus {
@@ -575,12 +587,7 @@ pub fn model_with_units(
 
             if focus == Some(Focus::Network) {
                 if !network.adapters.is_empty() {
-                    let peak = history
-                        .download
-                        .iter()
-                        .chain(&history.upload)
-                        .copied()
-                        .fold(1.0_f32, f32::max);
+                    let peak = history.network_peak();
                     let trend = |label, rate, values: &[f32]| Row {
                         label,
                         value: format_rate_short(rate, units),

@@ -219,7 +219,13 @@ pub fn run(dir: &Path) -> Result<(), Box<dyn std::error::Error>> {
     std::fs::create_dir_all(dir)?;
     let mut renderer = Renderer::new()?;
     let snapshot = synthetic();
-    let segments = strip::segments(&snapshot);
+    let segments = strip::live_segments(
+        &snapshot,
+        Default::default(),
+        Default::default(),
+        None,
+        2_480_000.0,
+    );
 
     let mut written = Vec::new();
 
@@ -285,10 +291,12 @@ pub fn run(dir: &Path) -> Result<(), Box<dyn std::error::Error>> {
         ("single", 40),
         ("idle", 500),
         ("asymmetric", 500),
+        ("compact-meters", 220),
+        ("short-meters", 500),
     ] {
         let mut sample = snapshot.clone();
-        let compact = !matches!(name, "idle" | "asymmetric");
-        if !compact {
+        let compact = !matches!(name, "idle" | "asymmetric" | "short-meters");
+        if matches!(name, "idle" | "asymmetric") {
             if let Some(net) = &mut sample.network {
                 net.rx_bytes_per_sec = if name == "idle" {
                     0.0
@@ -298,9 +306,20 @@ pub fn run(dir: &Path) -> Result<(), Box<dyn std::error::Error>> {
                 net.tx_bytes_per_sec = 0.0;
             }
         }
-        let mut live = strip::segments(&sample);
+        let mut live = strip::live_segments(
+            &sample,
+            Default::default(),
+            Default::default(),
+            None,
+            2_480_000.0,
+        );
         let metrics = render::fit(&mut renderer.text, &mut live, 1.0, available, compact);
-        let height = if compact { 26 } else { 40 };
+        let height = match name {
+            "compact-meters" => 34,
+            "short-meters" => 30,
+            _ if compact => 26,
+            _ => 40,
+        };
         let mut surface = renderer.surface(metrics.width.ceil() as u32, height)?;
         render::render(
             &mut surface,

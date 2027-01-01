@@ -6,9 +6,9 @@ The strip is the product. Everything else is optional depth.
 
 ```
 ┌──────────────┬────────┬────────┬────────┬────────┐
-│  ↓ ↑  NET    │ ◉ CPU  │ ▤ MEM  │ ▦ GPU  │ ⛁ DISK │   ~40 dip tall
-│ 1.2M / 84K   │  23%   │  62%   │  8%    │  4%    │
-│              │ ▁▂▃▂▅  │ ▅▅▆▇█  │ ▁▁▂▁▁  │ ▁▁▁▂▁  │   meter strip, 2.5 DIP
+│ ↓ 1.18 MiB/s │  CPU   │  MEM   │  GPU   │  DISK  │   ~40 dip tall
+│ ↑ 82.0 KiB/s │  23%   │  62%   │  8%    │  4%    │
+│ ▰▰▱▱  ▰▱▱▱   │ ▰▱▱▱▱  │ ▰▰▰▱▱  │ ▰▱▱▱▱  │ ▰▱▱▱▱  │   meter strip, 2.5 DIP
 └──────────────┴────────┴────────┴────────┴────────┘
 ```
 
@@ -16,6 +16,10 @@ The strip is the product. Everything else is optional depth.
   for each type so a reading or an unavailable provider cannot shift the others.
   Center each Network reading horizontally within its slot. Line up the two
   readings with the heading and percentage of neighboring modules.
+- Put two equal bars on the same baseline as the other meters, download
+  on the left and upload on the right. Both use the highest rate in
+  either direction over the last 60 samples, as on the Network dashboard.
+  Zero traffic shows empty tracks. Hide all meters below 30 DIP.
 - Comfortable uses an 8 DIP vertical inset and Compact uses 14 DIP. Both shrink
   the inset for short bars and cap the strip at 40 DIP. Below 26 DIP use the tray.
 - Horizontal padding is 4 DIP or 2 DIP in Compact. Minimum widths are 36 and 30 DIP
@@ -38,8 +42,8 @@ Numeric values use tabular figures so digits do not jitter between frames.
 
 - Dark and light palettes derived from the Windows theme (`AppsUseLightTheme`).
 - Accent from the system accent colour, with a per-module override.
-- CPU / GPU / MEM meters: accent by default; DISK and NET use the same accent at 70 %
-  opacity so the strip reads as one object, not five confetti colours.
+- All meters use the same accent by default. Network activity stays in
+  the accent colour even when either direction reaches its recent peak.
 - Warning thresholds: ≥ 85 % switches the value to the warning colour; ≥ 95 % to the
   critical colour. Thresholds configurable, colours from the palette.
 

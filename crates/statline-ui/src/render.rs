@@ -1,7 +1,7 @@
 //! Drawing the taskbar strip.
 
 use crate::strip::Segment;
-use statline_render::{Align, Palette, Surface, TextEngine, TextStyle, space};
+use statline_render::{Align, Color, Palette, Surface, TextEngine, TextStyle, space};
 
 /// Geometry of one rendered strip.
 #[derive(Debug, Clone, Default)]
@@ -144,6 +144,21 @@ pub struct Frame<'a> {
     pub height: f32,
 }
 
+fn draw_meter(
+    surface: &mut Surface,
+    (left, top, width, height): (f32, f32, f32, f32),
+    fraction: f32,
+    track: Color,
+    tone: Color,
+) {
+    let radius = height / 2.0;
+    surface.fill_round_rect(left, top, width, height, radius, track);
+    let filled = width * fraction.clamp(0.0, 1.0);
+    if filled > 0.5 {
+        surface.fill_round_rect(left, top, filled, height, radius, tone);
+    }
+}
+
 /// Measure and draw the strip. Returns the size used and each segment's rect.
 ///
 /// Takes the widths already produced by [`measure`]: measuring a string with
@@ -172,6 +187,8 @@ pub fn render(
 
     let short = height < 30.0 * scale;
     let meter_height = (2.5 * scale).round().max(1.0);
+    let meter_top = (height - meter_height - 1.5 * scale).round();
+    let inset = (3.0 * scale).round();
     let label = label_style(scale);
     let value = value_style(scale);
     let label_top = ((height - if short { 26.0 } else { 31.0 } * scale) / 2.0).max(0.0);
@@ -185,7 +202,7 @@ pub fn render(
         let highlight = hovered == Some(index);
 
         if let Some(extra) = segment.extra.as_ref() {
-            // Stacked segment: two values, no label, no meter.
+            // Download and upload share one slot and one hit target.
             let style = stacked_style(scale);
             let padding = if segment.width_sample == crate::strip::RATE_SAMPLE_COMPACT {
                 space::XXS
@@ -196,13 +213,13 @@ pub fn render(
             let content = segment_width - padding * 2.0;
             // Use the same top inset as the headings. Center each reading in
             // the fixed slot, even when one is "0 B/s" and the other is in MiB/s.
-            let line_height = 13.0 * scale;
+            let line_height = 12.5 * scale;
             let ink = if highlight {
                 palette.accent
             } else {
                 palette.text_primary
             };
-            let top = (label_top - 0.5 * scale).max(0.0);
+            let top = (label_top - 0.75 * scale).max(0.0);
             let _ = text.draw_strip(
                 surface,
                 &segment.value,
@@ -221,7 +238,6 @@ pub fn render(
             // Centre the two text baselines as a unit. A shorter taskbar
             // drops the decorative meter before squeezing either text line.
             let value_top = label_top + 10.0 * scale;
-            let meter_top = (height - meter_height - 1.5 * scale).round();
 
             let _ = text.draw_strip(
                 surface,
@@ -245,11 +261,26 @@ pub fn render(
                 value,
                 tone,
             );
+        }
 
-            if let Some(percent) = segment.percent.filter(|_| !short) {
-                let inset = (3.0 * scale).round();
-                let left = x + inset;
-                let content = segment_width - 2.0 * inset;
+        // One baseline, thickness and inset across the strip. Omit the
+        // complete meter row together when the taskbar is too short.
+        if !short {
+            let left = x + inset;
+            let content = segment_width - 2.0 * inset;
+            if let Some([download, upload]) = segment.network_activity {
+                // Integer widths keep the two ends symmetric at fractional DPI.
+                let bar = ((content - inset) / 2.0).floor();
+                for (start, fraction) in [(left, download), (left + content - bar, upload)] {
+                    draw_meter(
+                        surface,
+                        (start, meter_top, bar, meter_height),
+                        fraction,
+                        palette.meter_track,
+                        palette.accent,
+                    );
+                }
+            } else if let Some(percent) = segment.percent {
                 let meter_tone = if segment.critical > 0.0 && percent >= segment.critical {
                     palette.critical
                 } else if segment.warn > 0.0 && percent >= segment.warn {
@@ -257,25 +288,13 @@ pub fn render(
                 } else {
                     palette.accent
                 };
-                let filled = (content * (percent.clamp(0.0, 100.0) / 100.0)).max(0.0);
-                surface.fill_round_rect(
-                    left,
-                    meter_top,
-                    content,
-                    meter_height,
-                    meter_height / 2.0,
+                draw_meter(
+                    surface,
+                    (left, meter_top, content, meter_height),
+                    percent / 100.0,
                     palette.meter_track,
+                    meter_tone,
                 );
-                if filled > 0.5 {
-                    surface.fill_round_rect(
-                        left,
-                        meter_top,
-                        filled,
-                        meter_height,
-                        meter_height / 2.0,
-                        meter_tone,
-                    );
-                }
             }
         }
 
@@ -333,6 +352,7 @@ mod tests {
             statline_core::units::UnitSystem::Binary,
             Default::default(),
             Some(&["GPU", "Memory", "CPU", "Disk", "Network"]),
+            0.0,
         )
     }
 
@@ -433,6 +453,79 @@ mod tests {
     }
 
     #[test]
+    fn network_and_cpu_meters_share_a_baseline_and_hide_together_on_short_bars() {
+        let mut renderer = statline_render::Renderer::new().expect("Direct2D");
+        let sample = statline_core::Snapshot {
+            network: Some(statline_core::NetworkSample {
+                rx_bytes_per_sec: 100.0,
+                tx_bytes_per_sec: 0.0,
+                ..Default::default()
+            }),
+            cpu: Some(statline_core::CpuSample {
+                total_percent: 50.0,
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        for (scale, compact) in [(1.0, false), (1.25, false), (1.5, true), (2.0, false)] {
+            let mut slots = crate::strip::segments(&sample);
+            let size = fit(&mut renderer.text, &mut slots, scale, 600, compact);
+            for dip in [26.0, 40.0] {
+                let height = (dip * scale).round();
+                let mut surface = renderer
+                    .surface(size.width as u32, height as u32)
+                    .expect("surface");
+                let mut draw = |segments: &[Segment]| {
+                    render(
+                        &mut surface,
+                        &mut renderer.text,
+                        &Palette::dark(Color::rgb(76, 194, 255)),
+                        &Frame {
+                            segments,
+                            widths: &size.widths,
+                            scale,
+                            height,
+                            hovered: None,
+                        },
+                    );
+                    surface.pixels_rgba()
+                };
+                let pixels = draw(&slots);
+                if dip == 26.0 {
+                    let mut text_only = slots.clone();
+                    for slot in &mut text_only {
+                        slot.percent = None;
+                        slot.network_activity = None;
+                    }
+                    assert!(pixels == draw(&text_only), "unexpected meter at {scale}x");
+                    continue;
+                }
+                let alpha = |x: f32| -> Vec<u8> {
+                    pixels
+                        .chunks_exact(size.width as usize * 4)
+                        .rev()
+                        .take((4.0 * scale).floor() as usize)
+                        .map(|line| line[x as usize * 4 + 3])
+                        .collect()
+                };
+                let download = alpha(size.widths[0] * 0.25);
+                let upload = alpha(size.widths[0] * 0.75);
+                assert_eq!(
+                    download,
+                    alpha(size.widths[0] + gap(scale) + size.widths[1] * 0.25)
+                );
+                assert_eq!(
+                    upload,
+                    alpha(size.widths[0] + gap(scale) + size.widths[1] * 0.75)
+                );
+                assert!(download.contains(&255));
+                assert!(upload.iter().any(|&a| (20..100).contains(&a)));
+                assert!(alpha(size.widths[0] * 0.5).iter().all(|&v| v == 1));
+            }
+        }
+    }
+
+    #[test]
     fn short_network_readings_are_centered_in_the_full_slot() {
         let mut renderer = statline_render::Renderer::new().expect("Direct2D");
         let palette = Palette::dark(statline_render::Color::rgb(0, 88, 180));
@@ -464,6 +557,7 @@ mod tests {
             let has_ink = |x: usize| {
                 pixels
                     .chunks_exact(width * 4)
+                    .take((height * 0.81) as usize)
                     .any(|line| line[x * 4 + 3] > 24)
             };
             let left = (0..width).position(has_ink).expect("left ink");
