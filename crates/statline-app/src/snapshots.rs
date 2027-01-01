@@ -6,8 +6,8 @@
 
 use statline_core::model::{
     AdapterSample, BatterySample, CpuSample, DiskSample, GpuSample, MemoryModuleInfo, MemorySample,
-    NetworkSample, PhysicalDiskSample, ProcessEntry, ProcessSample, Snapshot, SystemSample,
-    ThermalSample, VolumeSample,
+    NetworkApp, NetworkSample, PhysicalDiskSample, ProcessEntry, ProcessSample, Snapshot,
+    SystemSample, ThermalSample, TransferTotals, VolumeSample,
 };
 use statline_render::{Color, Palette, Renderer};
 use statline_ui::{render, strip};
@@ -17,6 +17,34 @@ use std::path::Path;
 fn synthetic() -> Snapshot {
     Snapshot {
         taken_at: Some(std::time::SystemTime::now()),
+        transfers: TransferTotals {
+            since: [2026, 12, 1],
+            disk: Some((146 << 30, 73 << 30)),
+            network: Some((62 << 30, 15 << 30)),
+            saved: true,
+        },
+        network_apps: Some(vec![
+            NetworkApp {
+                name: "Microsoft Edge".into(),
+                connections: 18,
+                rates: Some((1060000.0, 32768.0)),
+            },
+            NetworkApp {
+                name: "OneDrive".into(),
+                connections: 5,
+                rates: Some((32768.0, 38400.0)),
+            },
+            NetworkApp {
+                name: "Visual Studio Code".into(),
+                connections: 3,
+                rates: None,
+            },
+            NetworkApp {
+                name: "Windows Update".into(),
+                connections: 1,
+                rates: None,
+            },
+        ]),
         cpu: Some(CpuSample {
             topology: statline_core::model::CpuTopology {
                 logical: 8,
@@ -436,6 +464,12 @@ pub fn run(dir: &Path) -> Result<(), Box<dyn std::error::Error>> {
             history.cpu.push(24.0 + 10.0 * (index as f32 / 6.0).sin());
             history.memory.push(58.0 + 4.0 * (index as f32 / 9.0).sin());
             history.gpu.push(7.0 + 5.0 * (index as f32 / 4.0).cos());
+            history
+                .download
+                .push(1238000.0 * (0.45 + 0.55 * (index as f32 / 6.0).cos().powi(6)));
+            history
+                .upload
+                .push(84000.0 + 263000.0 * (index as f32 / 4.0).sin().powi(8));
         }
 
         let palette = Palette::for_theme(true, Color::rgb(0x4C, 0xC2, 0xFF));
@@ -645,6 +679,12 @@ pub fn run(dir: &Path) -> Result<(), Box<dyn std::error::Error>> {
             history.memory.push(56.0 + i as f32 / 60.0);
             history.gpu.push(8.0 + 8.0 * (i as f32 / 5.0).sin());
             history
+                .download
+                .push(1238000.0 * (0.45 + 0.55 * (i as f32 / 6.0).cos().powi(6)));
+            history
+                .upload
+                .push(84000.0 + 263000.0 * (i as f32 / 4.0).sin().powi(8));
+            history
                 .disk
                 .push(4.0 + 25.0 * (i as f32 / 5.0).sin().powi(8));
         }
@@ -656,11 +696,16 @@ pub fn run(dir: &Path) -> Result<(), Box<dyn std::error::Error>> {
             proc.name =
                 String::from("Windows Driver Foundation – User-mode Driver Framework Host Process");
         }
+        let mut counts = demo.clone();
+        for app in counts.network_apps.iter_mut().flatten() {
+            app.rates = None;
+        }
         for (name, page) in [
             ("dashboard-light-125", Page::Dashboard),
             ("dashboard-cpu-light-125", Page::Cpu),
+            ("dashboard-network-counts-light-125", Page::Network),
         ] {
-            let model = flyout::model_focused(&demo, &history, page.focus(), Default::default());
+            let model = flyout::model_focused(&counts, &history, page.focus(), Default::default());
             let mut canvas = renderer.surface(
                 dashboard::width(scale) as u32,
                 dashboard::height(&model, scale) as u32,
@@ -673,13 +718,23 @@ pub fn run(dir: &Path) -> Result<(), Box<dyn std::error::Error>> {
         for (name, focus) in [
             ("cpu", Focus::Cpu),
             ("network", Focus::Network),
+            ("network-counts", Focus::Network),
             ("disk", Focus::Disk),
             ("loading", Focus::Memory),
         ] {
             if name == "loading" {
                 demo.processes = None;
             }
-            let model = flyout::model_focused(&demo, &history, Some(focus), Default::default());
+            let model = flyout::model_focused(
+                if name == "network-counts" {
+                    &counts
+                } else {
+                    &demo
+                },
+                &history,
+                Some(focus),
+                Default::default(),
+            );
             let mut canvas = renderer.surface(
                 flyout::width(scale).ceil() as u32,
                 flyout::height(&model, scale).ceil() as u32,

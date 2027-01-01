@@ -1,7 +1,8 @@
 //! Per-executable process summaries. Rank the complete table independently
 //! for each resource before resolving display names for the visible candidates.
 
-use statline_core::model::{ProcessEntry, ProcessSample};
+use statline_core::model::{NetworkApp, ProcessEntry, ProcessSample};
+use statline_win::metrics::connections::{ConnectionState, TcpActivity};
 use statline_win::metrics::gpu::{Engine, EngineSamples};
 use statline_win::metrics::process::{self, RawProcess};
 use statline_win::metrics::process_names::ProcessNames;
@@ -27,9 +28,21 @@ struct Group {
     created: u64,
     engines: Vec<(Engine, f32)>,
     selected: bool,
+    connections: u32,
+    rates: Option<(f64, f64)>,
 }
 
 impl Group {
+    fn include_tcp(&mut self, tcp: TcpActivity) {
+        let rates = tcp.rx_bytes_per_sec.zip(tcp.tx_bytes_per_sec);
+        self.rates = if self.connections == 0 {
+            rates
+        } else {
+            self.rates.zip(rates).map(|((a, b), (c, d))| (a + c, b + d))
+        };
+        self.connections = self.connections.saturating_add(tcp.connections);
+    }
+
     fn add(&mut self, entry: &RawProcess, cpu: Option<f32>, gpu: &EngineSamples) {
         // The oldest instance is usually the parent and often permits a
         // metadata query even when its sandboxed helpers do not.
@@ -45,6 +58,8 @@ impl Group {
             self.row.gpu_percent = None;
             self.engines.clear();
             self.selected = false;
+            self.connections = 0;
+            self.rates = None;
         }
         let row = &mut self.row;
         row.working_set_bytes = row
@@ -92,11 +107,32 @@ pub struct ProcessState {
     last_tick: Option<Instant>,
     last_at: Option<Instant>,
     last: Option<ProcessSample>,
+    tcp: ConnectionState,
+    network_visible: bool,
+    network_only: bool,
+    pub(crate) apps: Option<Vec<NetworkApp>>,
 }
 
 impl ProcessState {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    pub(crate) fn request(&mut self, resources: bool, network: bool) {
+        let network_only = network && !resources;
+        if !resources && !network {
+            self.network_visible = false;
+            self.network_only = false;
+            self.reset();
+        } else if self.network_visible != network || self.network_only != network_only {
+            self.last_tick = None;
+            self.apps = None;
+            self.network_only = network_only;
+            self.network_visible = network;
+            if !network {
+                self.tcp.reset();
+            }
+        }
     }
 
     /// A later enable starts without a stale CPU baseline. Keep the bounded
@@ -108,6 +144,8 @@ impl ProcessState {
         self.last_tick = None;
         self.last_at = None;
         self.last = None;
+        self.apps = None;
+        self.tcp.reset();
     }
 
     pub fn sample(
@@ -137,8 +175,15 @@ impl ProcessState {
         }
         self.last_tick = Some(now);
         let cpu_interval = self.aggregate(queried_at, cores, gpu);
-        let mut top = ranked(self.groups.values_mut().collect());
         self.names.begin_sample();
+        if self.network_visible && self.apps.is_some() {
+            self.apps = Some(network_ranking(self.groups.values(), &mut self.names));
+        }
+        let mut top = if !self.network_only {
+            ranked(self.groups.values_mut().collect())
+        } else {
+            Vec::new()
+        };
         for row in &mut top {
             if let Some(baseline) = self.previous.get(&row.pid) {
                 row.name = self
@@ -168,8 +213,18 @@ impl ProcessState {
             group.row.instances = 0;
         }
         self.current.clear();
+        let tcp = if self.network_visible {
+            self.tcp.sample(Instant::now())
+        } else {
+            None
+        };
+        self.apps = tcp.map(|_| Vec::new());
         let mut key = String::new();
         for entry in &self.raw {
+            let connection = tcp.and_then(|map| map.get(&entry.pid));
+            if self.network_only && connection.is_none() {
+                continue;
+            }
             let cpu = self
                 .previous
                 .get(&entry.pid)
@@ -191,11 +246,39 @@ impl ProcessState {
                 None => self.groups.entry(key.clone()).or_default(),
             };
             group.add(entry, cpu, gpu);
+            if let Some(data) = connection {
+                group.include_tcp(*data);
+            }
         }
         std::mem::swap(&mut self.previous, &mut self.current);
         self.groups.retain(|_, group| group.row.instances != 0);
         elapsed
     }
+}
+
+/// Keep connected applications even when they have no CPU or GPU load.
+/// A connection count measures concurrency, not bandwidth.
+fn network_ranking<'a>(
+    groups: impl Iterator<Item = &'a Group>,
+    names: &mut ProcessNames,
+) -> Vec<NetworkApp> {
+    let mut active: Vec<_> = groups.filter(|g| g.connections > 0).collect();
+    let rate = |g: &Group| g.rates.map_or(0.0, |(rx, tx)| rx + tx);
+    active.sort_unstable_by(|a, b| {
+        rate(b)
+            .total_cmp(&rate(a))
+            .then_with(|| b.connections.cmp(&a.connections))
+            .then_with(|| a.row.name.cmp(&b.row.name))
+    });
+    active
+        .into_iter()
+        .take(TOP_COUNT)
+        .map(|g| NetworkApp {
+            name: names.display_name(g.row.pid, g.created, &g.row.name),
+            connections: g.connections,
+            rates: g.rates,
+        })
+        .collect()
 }
 
 /// The UI can sort this union by any of the three resources without losing
@@ -252,6 +335,33 @@ fn cpu_percent(delta_ticks: u64, elapsed: Duration, cores: u32) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn connected_apps_are_grouped_and_partial_rates_are_unknown() {
+        let mut browser = Group::default();
+        browser.row.name = "browser.exe".into();
+        let tcp = TcpActivity {
+            connections: 4,
+            rx_bytes_per_sec: Some(8.0),
+            tx_bytes_per_sec: Some(3.0),
+        };
+        browser.include_tcp(tcp);
+        browser.include_tcp(tcp);
+        assert_eq!(browser.rates, Some((16.0, 6.0)));
+        browser.include_tcp(TcpActivity {
+            connections: 2,
+            ..Default::default()
+        });
+        let mut service = Group::default();
+        service.include_tcp(tcp);
+        let rows = network_ranking(
+            [&browser, &service, &Group::default()].into_iter(),
+            &mut ProcessNames::default(),
+        );
+        assert_eq!(rows.len(), 2);
+        assert_eq!(rows[0].rates, Some((8.0, 3.0)));
+        assert_eq!((rows[1].connections, rows[1].rates), (10, None));
+    }
 
     #[test]
     fn cpu_share_uses_total_capacity() {

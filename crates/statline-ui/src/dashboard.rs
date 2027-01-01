@@ -475,7 +475,30 @@ fn overview(ui: &mut Panel<'_>, model: &Model, w: f32, height: f32) {
 fn module(ui: &mut Panel<'_>, model: &Model, w: f32, height: f32) {
     let p = ui.palette;
     let mut y = TOP;
-    if let Some(row) = model.primary() {
+    if let Some(traffic) = &model.traffic {
+        let width = (w - GAP) / 2.0;
+        for (i, row) in traffic.iter().enumerate() {
+            let x = CONTENT + i as f32 * (width + GAP);
+            ui.card((x, y, width, 90.0));
+            ui.label(
+                row.label,
+                (x + 16.0, y + 13.0, width - 32.0),
+                13.0,
+                true,
+                Align::Left,
+                p.text_muted,
+            );
+            ui.label(
+                &row.value,
+                (x + 16.0, y + 36.0, 148.0),
+                22.0,
+                true,
+                Align::Left,
+                p.text_primary,
+            );
+            ui.chart(row, (x + 166.0, y + 24.0, width - 182.0, 43.0));
+        }
+    } else if let Some(row) = model.primary() {
         metric(ui, row, (CONTENT, y, w, 90.0), false);
     } else {
         ui.card((CONTENT, y, w, 90.0));
@@ -519,7 +542,12 @@ fn module(ui: &mut Panel<'_>, model: &Model, w: f32, height: f32) {
         );
         y += h + GAP;
     }
-    let count = model.secondary().count();
+    // Use the extra space for connected apps, especially on short windows.
+    let count = if model.focus == Some(Focus::Network) {
+        0
+    } else {
+        model.secondary().count()
+    };
     if count > 0 {
         let width = (w + GAP) / count as f32 - GAP;
         for (i, row) in model.secondary().enumerate() {
@@ -565,7 +593,7 @@ fn about(ui: &mut Panel<'_>, w: f32) {
         ),
         (
             "Files",
-            "Settings, window position and local logs. Startup is optional.",
+            "Settings, window position, transfer totals and local logs.",
         ),
         (
             "Startup",

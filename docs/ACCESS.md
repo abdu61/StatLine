@@ -19,6 +19,9 @@ driver or service, or opens a network connection.
 | GPU engines, VRAM | GPU card | PDH `\GPU Engine(*)`, `\GPU Adapter Memory(*)`, DXGI adapter descriptions |
 | Per-process GPU share | GPU page process table | same `\GPU Engine(*)` counter, PID parsed from the instance name |
 | Disk throughput, per-disk | Disk card | PDH `\PhysicalDisk(*)` |
+| Aggregate disk bytes | Total read and written | Raw values of the two existing PDH byte counters |
+| Active interfaces and byte counters | Network speeds and totals | `GetIfTable2`, `GetIfEntry2` |
+| Established TCP connections and existing byte counters | Connected apps while Network is open | `GetExtendedTcpTable`, `GetPerTcpConnectionEStats`, `GetPerTcp6ConnectionEStats`. No collection settings are changed. |
 | Thermal zone | System card | PDH `\Thermal Zone Information(*)` |
 | Drive temperature | Disk volume rows | `IOCTL_STORAGE_QUERY_PROPERTY` on the volume/disk |
 | Drive model and bus type | Disk page | `IOCTL_STORAGE_QUERY_PROPERTY` (`StorageDeviceProperty`) on `\\.\PhysicalDriveN`, zero-access handle |
@@ -64,6 +67,7 @@ name of the network you are already connected to, and nothing else.
 |---|---|
 | `%APPDATA%\StatLine\settings.json` | settings change (atomic write) |
 | `%APPDATA%\StatLine\window.json` | companion moved/resized/closed |
+| `%LOCALAPPDATA%\StatLine\transfers-v1.json` | transfer totals, date, boot estimate and last raw counters by numeric interface ID. Replaced via a temporary file when changed, once a minute and on exit. |
 | `%LOCALAPPDATA%\StatLine\logs\statline.log*` | normal logging, rotating at 1 MB × 3 |
 | `HKCU\Software\Microsoft\Windows\CurrentVersion\Run\StatLine` | only when "Start with Windows" is enabled |
 

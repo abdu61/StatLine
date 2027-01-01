@@ -32,6 +32,12 @@ fn combined_load(
     overall.or(vendor)
 }
 
+/// The strip needs only utilization. Keep vendor fallback when DXGI or a
+/// single adapter's engine reading is missing, including on hybrid systems.
+fn needs_vendor(details: bool, adapters: &[statline_core::model::GpuAdapter]) -> bool {
+    details || adapters.is_empty() || adapters.iter().any(|gpu| gpu.utilization_percent.is_none())
+}
+
 pub struct GpuState {
     counters: Option<GpuCounters>,
     tried_at: Option<Instant>,
@@ -41,6 +47,7 @@ pub struct GpuState {
     vendor_unavailable: bool,
     cached: Option<GpuSample>,
     cached_at: Option<Instant>,
+    cached_with_sensors: bool,
     per_process: EngineSamples,
 }
 
@@ -61,6 +68,7 @@ impl GpuState {
             vendor_unavailable: false,
             cached: None,
             cached_at: None,
+            cached_with_sensors: false,
             per_process: EngineSamples::default(),
         }
     }
@@ -71,11 +79,15 @@ impl GpuState {
     }
 
     pub fn sample(&mut self, now: Instant) -> Option<GpuSample> {
+        self.sample_for(now, true)
+    }
+
+    pub(crate) fn sample_for(&mut self, now: Instant, details: bool) -> Option<GpuSample> {
         let fresh = self
             .cached_at
             .map(|at| now.duration_since(at) < REFRESH)
             .unwrap_or(false);
-        if fresh {
+        if fresh && (!details || self.cached_with_sensors) {
             return self.cached.clone();
         }
 
@@ -93,18 +105,6 @@ impl GpuState {
             }
         }
 
-        if self.vendor.is_none() {
-            let retry = self
-                .vendor_tried_at
-                .map(|at| now.duration_since(at) >= RETRY)
-                .unwrap_or(true);
-            if !self.vendor_unavailable || retry {
-                self.vendor_tried_at = Some(now);
-                self.vendor = VendorSensors::open();
-                self.vendor_unavailable = self.vendor.is_none();
-            }
-        }
-
         let counters = self
             .counters
             .as_ref()
@@ -117,14 +117,31 @@ impl GpuState {
                 self.counters = None;
             }
         }
-        let vendor = self.vendor.as_mut().and_then(|vendor| vendor.read());
-        if vendor.is_none() && self.vendor.is_some() {
+        let mut adapters = self.per_process.adapters(counters.is_some());
+        let sensors = needs_vendor(details, &adapters);
+        self.cached_with_sensors = sensors;
+        if sensors && self.vendor.is_none() {
+            let retry = self
+                .vendor_tried_at
+                .map(|at| now.duration_since(at) >= RETRY)
+                .unwrap_or(true);
+            if !self.vendor_unavailable || retry {
+                self.vendor_tried_at = Some(now);
+                self.vendor = VendorSensors::open();
+                self.vendor_unavailable = self.vendor.is_none();
+            }
+        }
+        let vendor = self
+            .vendor
+            .as_mut()
+            .filter(|_| sensors)
+            .and_then(|vendor| vendor.read());
+        if sensors && vendor.is_none() && self.vendor.is_some() {
             // Stale device handles after resume or a display driver restart.
             self.vendor = None;
             self.vendor_tried_at = Some(now);
             self.vendor_unavailable = true;
         }
-        let mut adapters = self.per_process.adapters(counters.is_some());
         if counters.is_none() && vendor.is_none() && adapters.is_empty() {
             self.cached = None;
             self.cached_at = Some(now);
@@ -132,12 +149,16 @@ impl GpuState {
         }
 
         let mut vendor = vendor.unwrap_or_default();
-        let mut owner = self.vendor.as_ref().and_then(|sensors| {
-            let index = self
-                .per_process
-                .sensor_adapter(sensors.vendor_id(), vendor.name.as_deref())?;
-            adapters.get_mut(index)
-        });
+        let mut owner = self
+            .vendor
+            .as_ref()
+            .filter(|_| sensors)
+            .and_then(|sensors| {
+                let index = self
+                    .per_process
+                    .sensor_adapter(sensors.vendor_id(), vendor.name.as_deref())?;
+                adapters.get_mut(index)
+            });
         if let Some(adapter) = owner.as_mut() {
             vendor.name.get_or_insert_with(|| adapter.name.clone());
         }
@@ -175,6 +196,20 @@ impl GpuState {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn skip_sensors_only_for_complete_strip_load() {
+        let mut gpus = [
+            statline_core::model::GpuAdapter::default(),
+            statline_core::model::GpuAdapter::default(),
+        ];
+        assert!(needs_vendor(false, &[]));
+        gpus[0].utilization_percent = Some(0.0);
+        assert!(needs_vendor(false, &gpus));
+        gpus[1].utilization_percent = Some(20.0);
+        assert!(!needs_vendor(false, &gpus));
+        assert!(needs_vendor(true, &gpus));
+    }
 
     #[test]
     fn vendor_fills_missing_gpu_while_another_gpu_has_counters() {

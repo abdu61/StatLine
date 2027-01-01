@@ -15,6 +15,7 @@ pub mod network;
 pub mod process;
 pub mod thermal;
 pub mod thread;
+mod transfers;
 
 use battery::BatteryState;
 use disk::DiskState;
@@ -25,6 +26,27 @@ use thermal::ThermalState;
 
 /// Interface enumeration costs ~1.2 ms; the list changes rarely.
 const INTERFACE_REFRESH: Duration = Duration::from_secs(60);
+
+/// Union of data needed by the open detail windows. Empty when only the
+/// taskbar is visible. No provider needs to know how pages are rendered.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct DetailNeeds {
+    pub visible: bool,
+    pub processes: bool,
+    pub network: bool,
+    pub clocks: bool,
+    pub drives: bool,
+}
+
+impl DetailNeeds {
+    pub const ALL: Self = Self {
+        visible: true,
+        processes: true,
+        network: true,
+        clocks: true,
+        drives: true,
+    };
+}
 
 /// Holds the previous counter readings needed to compute rates.
 ///
@@ -60,7 +82,8 @@ pub struct Sampler {
     average_15m: f32,
     averages_initialized: bool,
     /// Set by the UI while a surface that shows processes or sensors is open.
-    details_visible: bool,
+    details: DetailNeeds,
+    transfers: transfers::Recorder,
     /// Whether to read the Wi-Fi SSID. Off unless the user opted in, because the
     /// query makes Windows ask for location permission.
     wifi_details: bool,
@@ -101,7 +124,8 @@ impl Sampler {
             average_5m: 0.0,
             average_15m: 0.0,
             averages_initialized: false,
-            details_visible: false,
+            details: DetailNeeds::default(),
+            transfers: transfers::Recorder::new(None),
             wifi_details: false,
             safe_mode: false,
         }
@@ -115,23 +139,37 @@ impl Sampler {
     /// while the flyout or the companion is open. Disabling drops the process
     /// delta baseline so a later enable does not average over the hidden gap.
     pub fn set_detail_surfaces(&mut self, visible: bool) {
-        if self.details_visible == visible {
+        self.set_details(if visible {
+            DetailNeeds::ALL
+        } else {
+            DetailNeeds::default()
+        });
+    }
+
+    fn set_details(&mut self, needs: DetailNeeds) {
+        if self.details == needs {
             return;
         }
-        self.details_visible = visible;
-        self.cpu_performance = if visible && !self.safe_mode && self.cpu_base_mhz.is_some() {
-            metrics::cpu::ProcessorPerformance::open()
-        } else {
-            None
-        };
-        self.process.reset();
-        self.disk.set_details_visible(visible);
-        self.battery.set_details_visible(visible);
-        self.thermal.invalidate();
-        // Wi-Fi costs ~12 ms per query; only fetch it for a detail surface, and
-        // force the next sample to refresh when one opens.
-        self.interfaces_at = None;
-        if !visible {
+        let old = self.details;
+        self.details = needs;
+        if needs.clocks != old.clocks {
+            self.cpu_performance = if needs.clocks && !self.safe_mode && self.cpu_base_mhz.is_some()
+            {
+                metrics::cpu::ProcessorPerformance::open()
+            } else {
+                None
+            };
+        }
+        self.process.request(needs.processes, needs.network);
+        if needs.drives != old.drives {
+            self.disk.set_details_visible(needs.drives);
+        }
+        if needs.visible != old.visible {
+            self.battery.set_details_visible(needs.visible);
+            self.thermal.invalidate();
+        }
+        if needs.network != old.network {
+            self.interfaces_at = None;
             self.wifi = None;
         }
     }
@@ -145,7 +183,7 @@ impl Sampler {
     pub fn set_safe_mode(&mut self, enabled: bool) {
         self.safe_mode = enabled;
         if enabled {
-            self.details_visible = false;
+            self.set_details(DetailNeeds::default());
             self.cpu_performance = None;
             self.process.reset();
             self.disk.set_details_visible(false);
@@ -172,6 +210,7 @@ impl Sampler {
     /// consent prompt, so this stays off until the user asks for it in Settings.
     pub fn set_wifi_details(&mut self, enabled: bool) {
         self.wifi_details = enabled;
+        self.interfaces_at = None;
         if !enabled {
             // Drop the cached value so a disabled setting cannot keep showing an
             // SSID the user asked to stop reading.
@@ -188,38 +227,47 @@ impl Sampler {
         let elapsed = self.last_tick.map(|previous| now - previous);
         self.last_tick = Some(now);
 
+        let counters = metrics::performance_counters();
         if self.safe_mode {
             return Snapshot {
                 taken_at: Some(SystemTime::now()),
                 cpu: self.sample_cpu(elapsed),
-                memory: sample_memory(),
-                system: self.sample_system(),
+                memory: sample_memory(counters),
+                system: self.sample_system(counters),
                 ..Snapshot::default()
             };
         }
 
+        let disk = self.disk.sample(now, self.details.drives);
+        self.transfers.disk(self.disk.cumulative_bytes());
+        let network = Some(self.sample_network(now, elapsed));
+        let transfers = self.transfers.snapshot(now);
+        let gpu = self.gpu.sample_for(now, self.details.processes);
+        let processes = self.sample_processes(now);
         Snapshot {
             taken_at: Some(SystemTime::now()),
             cpu: self.sample_cpu(elapsed),
-            memory: sample_memory(),
-            gpu: self.gpu.sample(now),
-            disk: self.disk.sample(now, self.details_visible),
-            network: Some(self.sample_network(now, elapsed)),
-            battery: self.battery.sample(now, self.details_visible),
-            thermal: if self.details_visible {
+            memory: sample_memory(counters),
+            gpu,
+            disk,
+            network,
+            transfers,
+            processes,
+            network_apps: self.process.apps.clone(),
+            battery: self.battery.sample(now, self.details.visible),
+            thermal: if self.details.visible {
                 self.thermal
                     .sample(now)
                     .map(|system_c| ThermalSample { system_c })
             } else {
                 None
             },
-            system: self.sample_system(),
-            processes: self.sample_processes(now),
+            system: self.sample_system(counters),
         }
     }
 
     fn sample_processes(&mut self, now: Instant) -> Option<ProcessSample> {
-        if !self.details_visible {
+        if !self.details.processes && !self.details.network {
             return None;
         }
         self.process
@@ -293,32 +341,35 @@ impl Sampler {
             .interfaces_at
             .map(|at| now.duration_since(at) >= INTERFACE_REFRESH)
             .unwrap_or(true);
-        if stale || self.interfaces.is_empty() {
+        if stale
+            || (self.interfaces.is_empty()
+                && self
+                    .interfaces_at
+                    .is_none_or(|t| now.duration_since(t) >= Duration::from_secs(3)))
+        {
             self.interfaces = metrics::net::interfaces();
             self.interfaces_at = Some(now);
             // The SSID query is what makes Windows ask for location permission,
             // so it runs only when the user opted in and a detail surface is
             // open — never in the background.
-            self.wifi = (self.wifi_details && self.details_visible)
+            self.wifi = (self.wifi_details && self.details.network)
                 .then(metrics::net::wifi)
                 .flatten();
         }
 
-        let counters = self
-            .interfaces
-            .iter()
-            .filter_map(|interface| {
-                metrics::net::counters(interface).map(|(rx, tx)| {
-                    (
-                        interface.name.clone(),
-                        rx,
-                        tx,
-                        interface.link_speed_bps,
-                        interface.wireless,
-                    )
-                })
+        let counters = self.interfaces.iter().filter_map(|interface| {
+            metrics::net::counters(interface).map(|(rx, tx)| {
+                self.transfers.adapter(interface.luid, (rx, tx));
+                (
+                    interface.luid,
+                    interface.name.clone(),
+                    rx,
+                    tx,
+                    interface.link_speed_bps,
+                    interface.wireless,
+                )
             })
-            .collect();
+        });
 
         let mut sample = self.network.update(counters, elapsed);
         sample.wifi = self
@@ -331,8 +382,11 @@ impl Sampler {
         sample
     }
 
-    fn sample_system(&mut self) -> Option<SystemSample> {
-        let counters = metrics::performance_counters()?;
+    fn sample_system(
+        &mut self,
+        counters: Option<metrics::PerformanceCounters>,
+    ) -> Option<SystemSample> {
+        let counters = counters?;
         // SMBIOS is static hardware: read it on the first system sample, not
         // per tick. Safe mode keeps the optional firmware read switched off.
         if self.memory_modules.is_none() && !self.safe_mode {
@@ -361,9 +415,9 @@ impl Sampler {
     }
 }
 
-fn sample_memory() -> Option<MemorySample> {
+fn sample_memory(counters: Option<metrics::PerformanceCounters>) -> Option<MemorySample> {
     let status = metrics::memory_status()?;
-    let counters = metrics::performance_counters()?;
+    let counters = counters?;
     let (swap_used, swap_total) = metrics::page_file_usage().unwrap_or((0, 0));
 
     Some(MemorySample {
@@ -393,6 +447,29 @@ mod tests {
         assert!(sampler.cpu_performance.is_none());
         sampler.set_detail_surfaces(true);
         assert!(sampler.cpu_performance.is_none());
+    }
+
+    #[test]
+    fn network_work_is_scoped_to_the_network_page() {
+        let mut sampler = Sampler::new();
+        sampler.set_details(DetailNeeds {
+            visible: true,
+            drives: true,
+            ..Default::default()
+        });
+        let disk = sampler.sample();
+        assert!(disk.processes.is_none() && disk.network_apps.is_none());
+        assert!(sampler.cpu_performance.is_none());
+        sampler.set_details(DetailNeeds {
+            visible: true,
+            network: true,
+            ..Default::default()
+        });
+        let net = sampler.sample();
+        assert!(net.processes.is_none_or(|table| table.top.is_empty()));
+        sampler.set_details(DetailNeeds::default());
+        let strip = sampler.sample();
+        assert!(strip.processes.is_none() && strip.network_apps.is_none());
     }
 
     #[test]

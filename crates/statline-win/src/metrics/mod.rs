@@ -5,6 +5,7 @@
 //! Windowstation. Keeping the split strict is what makes the sampler testable.
 
 pub mod battery;
+pub mod connections;
 pub mod cpu;
 pub mod disk;
 pub mod dxgi;

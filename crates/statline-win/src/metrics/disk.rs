@@ -1,6 +1,6 @@
 //! Disk throughput (PDH) and volume capacity.
 
-use crate::metrics::pdh::{PdhCounter, PdhQuery};
+use crate::metrics::pdh::{PdhCounter, PdhQuery, is_total};
 use crate::to_wide;
 use std::collections::HashMap;
 use std::ffi::OsStr;
@@ -36,6 +36,8 @@ pub struct DiskActivity {
 /// Throughput rates for the aggregate plus each physical disk.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct DiskRates {
+    /// Raw physical-disk bytes (read, written) from this collection.
+    pub cumulative_bytes: Option<(u64, u64)>,
     pub read_bytes_per_sec: f64,
     pub write_bytes_per_sec: f64,
     pub busy_percent: f32,
@@ -73,55 +75,61 @@ impl DiskCounters {
             return None;
         }
 
-        let reads = self.read.named_values()?;
-        let writes = self.write.named_values().unwrap_or_default();
-        let busy = self.busy.named_values().unwrap_or_default();
-
-        let mut rows: HashMap<String, DiskActivity> = HashMap::new();
-        for (name, value) in reads {
-            rows.entry(name.clone())
-                .or_insert_with(|| DiskActivity {
-                    name,
-                    ..DiskActivity::default()
-                })
-                .read_bytes_per_sec = value.max(0.0);
+        // Read the actual counter numerators from the same PDH collection.
+        // The raw _Total can decrease on device removal or counter reset.
+        // Expose the new baseline directly, never an unsigned delta.
+        let cumulative_bytes = self.read.raw_total().zip(self.write.raw_total());
+        let mut disks: Vec<DiskActivity> = Vec::new();
+        let mut totals = [None; 3];
+        for (column, counter) in [&self.read, &self.write, &self.busy]
+            .into_iter()
+            .enumerate()
+        {
+            // PDH normally returns the same order in each array, but it is
+            // not guaranteed. Match names, borrowing UTF-16 until a new
+            // output row is needed. No intermediate maps or cloned names.
+            let status = counter.visit(|name, value| {
+                if is_total(name) {
+                    totals[column] = Some(value.max(0.0));
+                    return;
+                }
+                let row = match disks
+                    .iter()
+                    .position(|disk| disk.name.encode_utf16().eq(name.iter().copied()))
+                {
+                    Some(index) => &mut disks[index],
+                    None => {
+                        disks.push(DiskActivity {
+                            name: String::from_utf16_lossy(name),
+                            ..Default::default()
+                        });
+                        let Some(row) = disks.last_mut() else { return };
+                        row
+                    }
+                };
+                match column {
+                    0 => row.read_bytes_per_sec = value.max(0.0),
+                    1 => row.write_bytes_per_sec = value.max(0.0),
+                    _ => row.busy_percent = value.clamp(0.0, 100.0) as f32,
+                }
+            });
+            // Keep the rates on systems where one optional counter has
+            // temporarily gone missing. Reads are the primary data source.
+            if column == 0 {
+                status?;
+            }
         }
-        for (name, value) in writes {
-            rows.entry(name.clone())
-                .or_insert_with(|| DiskActivity {
-                    name,
-                    ..DiskActivity::default()
-                })
-                .write_bytes_per_sec = value.max(0.0);
-        }
-        for (name, value) in busy {
-            rows.entry(name.clone())
-                .or_insert_with(|| DiskActivity {
-                    name,
-                    ..DiskActivity::default()
-                })
-                .busy_percent = value.clamp(0.0, 100.0) as f32;
-        }
-
-        let total = rows.remove("_Total");
-        let mut disks: Vec<DiskActivity> = rows.into_values().collect();
-        disks.sort_by(|a, b| a.name.cmp(&b.name));
-
-        let aggregate = total.unwrap_or_else(|| DiskActivity {
-            name: String::from("_Total"),
-            read_bytes_per_sec: disks.iter().map(|disk| disk.read_bytes_per_sec).sum(),
-            write_bytes_per_sec: disks.iter().map(|disk| disk.write_bytes_per_sec).sum(),
-            busy_percent: disks
-                .iter()
-                .map(|disk| disk.busy_percent)
-                .sum::<f32>()
-                .clamp(0.0, 100.0),
-        });
-
+        disks.sort_unstable_by(|a, b| a.name.cmp(&b.name));
         Some(DiskRates {
-            read_bytes_per_sec: aggregate.read_bytes_per_sec,
-            write_bytes_per_sec: aggregate.write_bytes_per_sec,
-            busy_percent: aggregate.busy_percent,
+            read_bytes_per_sec: totals[0]
+                .unwrap_or_else(|| disks.iter().map(|d| d.read_bytes_per_sec).sum()),
+            write_bytes_per_sec: totals[1]
+                .unwrap_or_else(|| disks.iter().map(|d| d.write_bytes_per_sec).sum()),
+            busy_percent: totals[2]
+                .map(|v| v as f32)
+                .unwrap_or_else(|| disks.iter().map(|d| d.busy_percent).sum())
+                .clamp(0.0, 100.0),
+            cumulative_bytes,
             disks,
         })
     }
@@ -596,6 +604,22 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    #[ignore = "requires a live physical disk and a working PDH provider"]
+    fn measure_disk_counters_with_raw_totals() {
+        let counters = DiskCounters::open().expect("physical-disk counters");
+        std::thread::sleep(std::time::Duration::from_millis(100));
+        let (read, written) = counters.sample().unwrap().cumulative_bytes.unwrap();
+        let start = std::time::Instant::now();
+        for _ in 0..500 {
+            std::hint::black_box(counters.sample().unwrap());
+        }
+        println!(
+            "disk read {read}, written {written}, per sample {:?}",
+            start.elapsed() / 500
+        );
     }
 
     #[test]

@@ -14,10 +14,31 @@ pub struct Snapshot {
     pub gpu: Option<GpuSample>,
     pub disk: Option<DiskSample>,
     pub network: Option<NetworkSample>,
+    /// Retained independently of transient provider availability.
+    pub transfers: TransferTotals,
+    /// Populated only for a visible Network page. No endpoints leave the provider.
+    pub network_apps: Option<Vec<NetworkApp>>,
     pub battery: Option<BatterySample>,
     pub thermal: Option<ThermalSample>,
     pub system: Option<SystemSample>,
     pub processes: Option<ProcessSample>,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct TransferTotals {
+    /// (read, written) and (received, sent) bytes since tracking began.
+    pub disk: Option<(u64, u64)>,
+    pub network: Option<(u64, u64)>,
+    pub since: [u16; 3],
+    pub saved: bool,
+}
+
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct NetworkApp {
+    pub name: String,
+    pub connections: u32,
+    /// Only when Windows reports byte deltas for all measured connections.
+    pub rates: Option<(f64, f64)>,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]

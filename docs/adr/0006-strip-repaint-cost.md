@@ -116,3 +116,18 @@ The 300-sample run used 1.615 ms of process CPU per tick, matching the
 previous recorded mean. The wall-time tail grew under compilation load.
 See the [performance log](../ops/perf-log.md) for measurements. The CPU
 and memory goals remain unchanged.
+
+## 2027-01-01 · TCP details and persistent counters
+
+Reuse disk buffers and the existing PDH collection. Aggregate raw bytes
+on the sampler and checkpoint changed totals once a minute and at exit.
+Never enumerate TCP owners for the strip. The table poll cost 296 µs on
+this PC with 15 connections. Byte queries are bounded to 512 connections.
+Reuse the process poll and limit it to visible app tables. Leave the strip
+refresh interval, type and hit targets unchanged.
+
+The first 120-sample run used 2.083 ms CPU per tick. Skip vendor reads
+in the background only when all adapters have real load readings. The next
+run measured 1.172 ms. The two runs were under different system loads.
+Keep a bounded text layout cache and use pixel comparisons to check rendering.
+The [performance log](../ops/perf-log.md) separates sampling from the live app.

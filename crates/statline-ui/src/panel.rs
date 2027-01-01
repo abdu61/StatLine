@@ -205,16 +205,122 @@ impl Panel<'_> {
         let line = if compact { 23.0 } else { 26.0 };
         let header = if compact { 31.0 } else { 36.0 };
         let pending =
-            compact && model.processes.is_empty() && model.process_status == crate::flyout::WAITING;
+            compact && model.table_len() == 0 && model.process_status == crate::flyout::WAITING;
         let rows = if pending {
             limit
         } else {
-            model.processes.len().min(limit).max(1)
+            model.table_len().min(limit).max(1)
         };
         let h = header + rows as f32 * line + 6.0;
         self.card((x, y, w, h));
         let x = x + pad;
         let width = w - 2.0 * pad;
+        let top = y + if compact { 7.0 } else { 9.0 };
+        self.rule(x, y + header - 3.0, width);
+        if model.table_len() == 0 {
+            self.label(
+                model.process_status,
+                (
+                    x,
+                    y + header + (rows as f32 - 1.0) * line * 0.5 + 2.0,
+                    width,
+                ),
+                size,
+                false,
+                Align::Center,
+                p.text_muted,
+            );
+        }
+        if model.focus == Some(Focus::Network) {
+            // Most hosts expose the owner table but no TCP byte counters.
+            // Omit both rate columns unless a visible row has real readings.
+            let rates = model
+                .network_apps
+                .iter()
+                .take(limit)
+                .any(|app| app.rates.is_some());
+            let cell = if compact { 73.0 } else { 110.0 };
+            let count = if rates {
+                if compact { 36.0 } else { 114.0 }
+            } else {
+                122.0
+            };
+            let count_x = x + width - count - if rates { cell * 2.0 } else { 0.0 };
+            let name_width = count_x - x - 6.0;
+            self.label(
+                &model.process_heading,
+                (x, top, name_width),
+                size,
+                true,
+                Align::Left,
+                p.text_primary,
+            );
+            self.label(
+                if compact && rates {
+                    "TCP"
+                } else {
+                    "TCP connections"
+                },
+                (count_x, top, count),
+                size - 0.5,
+                true,
+                Align::Right,
+                p.accent,
+            );
+            if rates {
+                for (i, label) in ["↓ Down", "↑ Up"].iter().enumerate() {
+                    self.label(
+                        label,
+                        (count_x + count + cell * i as f32, top, cell),
+                        size - 0.5,
+                        true,
+                        Align::Right,
+                        p.text_muted,
+                    );
+                }
+            }
+            for (index, app) in model.network_apps.iter().take(limit).enumerate() {
+                let top = y + header + index as f32 * line + 2.0;
+                self.label(
+                    &app.name,
+                    (x, top, name_width),
+                    size,
+                    false,
+                    Align::Left,
+                    p.text_primary,
+                );
+                self.label(
+                    &app.connections,
+                    (count_x, top, count),
+                    size,
+                    true,
+                    Align::Right,
+                    p.accent,
+                );
+                if rates {
+                    let values = app
+                        .rates
+                        .as_ref()
+                        .map(|(rx, tx)| [rx.as_str(), tx.as_str()])
+                        .unwrap_or(["—", "—"]);
+                    for (i, value) in values.iter().enumerate() {
+                        self.label(
+                            value,
+                            (count_x + count + cell * i as f32, top, cell),
+                            size,
+                            false,
+                            Align::Right,
+                            if app.rates.is_some() {
+                                p.text_primary
+                            } else {
+                                p.text_muted
+                            },
+                        );
+                    }
+                }
+            }
+            return;
+        }
         let mem_width = if compact { 80.0 } else { 104.0 };
         let util_width = if compact { 54.0 } else { 80.0 };
         let mem_x = x + width - mem_width;
@@ -222,7 +328,6 @@ impl Panel<'_> {
         let cpu_x = if compact { gpu_x } else { gpu_x - util_width };
         let threads_x = if compact { cpu_x } else { cpu_x - 86.0 };
         let name_width = threads_x - x - 6.0;
-        let top = y + if compact { 7.0 } else { 9.0 };
         let (selected, span) = if memory {
             (mem_x, mem_width)
         } else if gpu {
@@ -275,21 +380,6 @@ impl Panel<'_> {
             mem_width,
             memory,
         );
-        self.rule(x, y + header - 3.0, width);
-        if model.processes.is_empty() {
-            self.label(
-                model.process_status,
-                (
-                    x,
-                    y + header + (rows as f32 - 1.0) * line * 0.5 + 2.0,
-                    width,
-                ),
-                size,
-                false,
-                Align::Center,
-                p.text_muted,
-            );
-        }
         for (i, row) in model.processes.iter().take(limit).enumerate() {
             let top = y + header + i as f32 * line + 2.0;
             self.label(

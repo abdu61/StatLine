@@ -11,3 +11,5 @@ statline-core.workspace = true
 statline-win.workspace = true
 log.workspace = true
 arc-swap.workspace = true
+serde.workspace = true
+serde_json.workspace = true

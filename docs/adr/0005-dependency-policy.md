@@ -53,3 +53,13 @@ new runtime distribution or Cargo packages. Explorer's proxy window omitted
 132 pixels of app buttons on the reference Windows 11 machine. The complete
 0.3.0 build with Rust 1.100.1 is 900,608 bytes, up from 823,296 bytes in 0.2.1.
 That delta includes hardware identification and all UI changes.
+
+## 2027-01-01 · Local transfer statistics
+
+The metrics crate reuses the workspace's serde and serde_json to checkpoint
+totals. The existing windows crate enables WinSock for IPv4/IPv6 structure
+definitions used by IP Helper. StatLine opens no socket. All three crates
+are MIT or Apache-2.0. No new Cargo package or redistributed DLL is required.
+The full local x64 release with Rust 1.101.0 is 976,384 bytes, compared
+with 904,192 for the installed 0.3.0. The difference includes all UI and
+sampling changes. The license, bans, advisory and source checks passed.

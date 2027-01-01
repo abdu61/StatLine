@@ -5,6 +5,12 @@
 
 ## Where it stands
 
+Network shows download and upload trends and the apps with remote TCP
+connections. This PC exposes counts only. Rates require complete Windows
+TCP Data readings. Disk and Network totals include the start date and
+persist locally across runs. See [M1](status/M1-metrics.md),
+[M5](status/M5-flyout.md) and [M6](status/M6-dashboard.md).
+
 The strip now reuses up to 16 DirectWrite layouts. All 20 strip snapshots
 matched the reference. At 125% scaling the median CPU cost per redraw fell
 from 750 µs to 531 µs in paired release measurements.
@@ -96,16 +102,16 @@ detail sampling on
   clocks are the fallback when the rate is unavailable or warming up.
 - **Memory detail**: commit/cached plus aggregate page-file (swap) usage from
   `SystemPageFileInformation`, all converted from pages to bytes.
-- **Disk detail**: aggregate read/write and per-volume used/total, temperature, plus
+- **Disk detail**: aggregate rates, tracked totals and per-volume used/total, temperature, plus
   per-physical-disk rates and busy percentage from named PDH instances (`Disk 0 C:`),
   and each drive's bus type and model (`NVMe SAMSUNG MZVLQ512HALU-00000`) from
   `StorageDeviceProperty` on a zero-access handle. Raw capacity and
   `IOCTL_STORAGE_PREDICT_FAILURE` need administrator access, so capacity is summed from
   volumes and no health badge is invented.
 - **Network detail**: only real interfaces (NDIS filter miniports are excluded), with
-  per-adapter rates, session totals, the negotiated link speed
+  per-adapter rates, tracked and session totals, connected apps, negotiated link speed
   (`MIB_IF_ROW2.TransmitLinkSpeed`, e.g. "Wi-Fi · 866 Mbps") and, on WLAN, the SSID and
-  signal quality from `wlanapi` (queried only while a detail surface is open).
+  signal quality from `wlanapi` (opt-in and only while Network is open).
 - **System detail**: Windows edition/build (corrected to "Windows 11" from the build
   number, since ProductName still says Windows 10 on many builds), computer name, process
   count, and every populated memory slot with capacity, DDR generation and configured

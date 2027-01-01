@@ -52,8 +52,8 @@ Each card is optional and ordered by user preference (same order as the strip).
 | CPU | 60 s area sparkline, total %, per-core mini bars, frequency |
 | Memory | used/total, commit, cached, 60 s line |
 | GPU | busiest engine, dedicated VRAM, optional temperature, fan and power, per-app GPU leaders |
-| Disk | per-volume free/total bars, aggregate read/write, drive temp when available |
-| Network | per-adapter rows: name, ↓/↑, session total |
+| Disk | Live and cumulative read/write, tracking date, capacity and drive temperature |
+| Network | Tracked downloads/uploads, adapter rates, session and connected apps with TCP counts and optional speeds |
 | Battery | %, time left, rate, health, temp |
 | System | uptime, processes, threads, handles, ACPI "System" temperature |
 | Processes | up to 5 grouped rows, selected utilization and private working set |

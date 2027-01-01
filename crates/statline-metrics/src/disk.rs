@@ -13,6 +13,7 @@ const TEMPERATURE_REFRESH: Duration = Duration::from_secs(300);
 
 pub struct DiskState {
     counters: Option<DiskCounters>,
+    cumulative_bytes: Option<(u64, u64)>,
     volumes: Vec<VolumeSample>,
     volumes_at: Option<Instant>,
     temperatures: HashMap<String, Option<f32>>,
@@ -31,6 +32,7 @@ impl DiskState {
     pub fn new() -> Self {
         Self {
             counters: None,
+            cumulative_bytes: None,
             volumes: Vec::new(),
             volumes_at: None,
             temperatures: HashMap::new(),
@@ -39,10 +41,21 @@ impl DiskState {
         }
     }
 
-    /// Force the drive-temperature cache to refresh on the next sample.
+    /// Exact bytes read and written from the latest counter collection.
+    /// These are Windows counters, which can restart or decrease. The
+    /// persistent accumulator is responsible for handling a new baseline.
+    pub fn cumulative_bytes(&self) -> Option<(u64, u64)> {
+        self.cumulative_bytes
+    }
+
+    /// Open details promptly without re-querying hardware on every tab switch.
     pub fn set_details_visible(&mut self, visible: bool) {
-        if visible {
-            self.temperatures_at = None;
+        if visible
+            && self
+                .temperatures_at
+                .is_none_or(|at| at.elapsed() >= TEMPERATURE_REFRESH)
+        {
+            self.volumes_at = None;
         }
     }
 
@@ -52,10 +65,16 @@ impl DiskState {
     /// needs the device IOCTLs. Returns `None` when PDH is unavailable; the
     /// caller hides the module rather than showing zeros.
     pub fn sample(&mut self, now: Instant, with_temperatures: bool) -> Option<DiskSample> {
+        self.cumulative_bytes = None;
         if self.counters.is_none() {
             self.counters = DiskCounters::open();
         }
-        let rates = self.counters.as_ref()?.sample()?;
+        let Some(rates) = self.counters.as_ref()?.sample() else {
+            // Reopen a stale PDH query on the next tick after a failed collect.
+            self.counters = None;
+            return None;
+        };
+        self.cumulative_bytes = rates.cumulative_bytes;
 
         let stale = self
             .volumes_at
@@ -71,10 +90,6 @@ impl DiskState {
                     self.temperatures = volume_temperatures().into_iter().collect();
                     self.temperatures_at = Some(now);
                 }
-            } else {
-                // Nothing displays them; force a fresh read when a surface opens.
-                self.temperatures_at = None;
-                self.temperatures.clear();
             }
 
             self.volumes = volumes()
@@ -114,9 +129,9 @@ impl DiskState {
             physical: self.physical.clone().unwrap_or_default(),
             disks: rates
                 .disks
-                .iter()
+                .into_iter()
                 .map(|disk| DiskActivitySample {
-                    name: disk.name.clone(),
+                    name: disk.name,
                     read_bytes_per_sec: disk.read_bytes_per_sec,
                     write_bytes_per_sec: disk.write_bytes_per_sec,
                     busy_percent: disk.busy_percent,

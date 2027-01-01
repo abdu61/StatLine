@@ -210,6 +210,13 @@ pub fn uptime_secs() -> u64 {
     ticks / 1000
 }
 
+/// Local calendar date for the first transfer checkpoint.
+pub fn local_date() -> [u16; 3] {
+    // SAFETY: GetLocalTime returns an owned SYSTEMTIME without input pointers.
+    let date = unsafe { windows::Win32::System::SystemInformation::GetLocalTime() };
+    [date.wYear, date.wMonth, date.wDay]
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

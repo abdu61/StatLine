@@ -61,6 +61,10 @@ remaining instances (`0 C:`) become per-disk rows. Busy % is clamped to 100. Vol
 capacity is cached for 30 s; drive temperature IOCTLs for 5 min while a detail surface is
 visible.
 
+Use [PdhGetRawCounterArrayW](https://learn.microsoft.com/en-us/windows/win32/api/pdh/nf-pdh-pdhgetrawcounterarrayw)
+on the same read/write counters for the physical disk byte totals. Keep the
+raw `_Total` pair separate from rounded rates and drop invalid samples.
+
 **Memory**
 `GlobalMemoryStatusEx` for physical totals; `GetPerformanceInfo` for commit limit/usage,
 system cache and object counts. Aggregate page-file usage comes from
@@ -69,15 +73,44 @@ system cache and object counts. Aggregate page-file usage comes from
 Swap row hides.
 
 **Network**
-`GetIfTable2` each 15 s; sum `InOctets`/`OutOctets` deltas for interfaces that are
+`GetIfTable2` every 60 s (3 s when empty), on a Network visibility change and
+on changes to Wi-Fi settings. Sum `InOctets`/`OutOctets` deltas by LUID for interfaces that are
 `IF_OPER_STATUS_OPERATIONAL` and not loopback/tunnel. Exclude NDIS filter miniports
 (`InterfaceAndOperStatusFlags._bitfield & 0x02`): they mirror the physical adapter's
 counters and would duplicate rows and inflate the total. Per-adapter rows for the
 flyout, including `TransmitLinkSpeed` and the 802.11 flag. SSID and signal quality come
 from `wlanapi` (`WlanQueryInterface` / `wlan_intf_opcode_current_connection`), cached
-with the interface list and only queried while a detail surface is visible (~12 ms per
+with the interface list and only queried with permission while Network is visible (~12 ms per
 refresh). Strip rates use three significant digits; the segment reserves a fixed width
 for the widest value (`99.9 MiB/s`).
+
+**Connected apps**
+
+While Network is visible, join the IPv4 and IPv6
+[TCP owner tables](https://learn.microsoft.com/en-us/windows/win32/api/iphlpapi/nf-iphlpapi-getextendedtcptable)
+to the process sample by PID. Count established connections, excluding
+loopback and local peers. Group by executable before ranking. Query existing
+[TCP Data counters](https://learn.microsoft.com/en-us/windows/win32/api/iphlpapi/nf-iphlpapi-getpertcpconnectionestats)
+for up to 512 connections without enabling collection. Match a connection
+between samples using a per-run opaque key. Missing, reset or newly created
+counters suppress both rates for the group. Count-only hosts get a two-column
+table. TCP payload deltas exclude short-lived connections between polls,
+UDP and QUIC. Adapter counters include all protocols.
+
+**Persistent totals**
+
+Only the desktop sampler opens `%LOCALAPPDATA%\StatLine\transfers-v1.json`.
+Accumulate positive byte deltas per direction since first observation.
+An estimated boot time within three seconds of the saved value allows
+same-boot catch-up. On a reboot or clock correction keep the totals and
+discard baselines. A raw counter decrease rebases that direction. Device
+changes and intervals without valid baselines can leave gaps. The aggregate
+disk counter represents all attached physical drives. These are observed
+totals and cannot reconstruct drive lifetime or usage before tracking.
+
+Checkpoint changed data once per minute and on normal exit by renaming a
+sibling temporary file. Keep unreadable files intact and flag unsaved data
+on screen. CLI benchmarks, probes and snapshots never update the file.
 
 **GPU identification**
 
@@ -92,6 +125,9 @@ Sum PDH `\GPU Engine(*)\Utilization Percentage` for each adapter, physical node
 and engine. Report the busiest engine, capped at 100%. The same calculation
 within each executable group gives its GPU share. The next collection retries a
 failed PDH query. Vendor utilization can supply a missing overall reading.
+In the background, skip vendor calls when every detected adapter already
+has an engine reading. Preserve fallback on systems with incomplete readings
+and refresh sensors when a view needs them.
 For VRAM, pair adapter-level dedicated usage with the DXGI adapter's installed
 dedicated memory by LUID and sum the matched pairs. Missing or inconsistent
 capacities show as unavailable. Vendor sensor rows describe a single adapter.

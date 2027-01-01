@@ -1,17 +1,18 @@
-﻿//! The sampling thread.
+//! The sampling thread.
 //!
 //! One thread, one wait, one publish. The UI reads the latest snapshot through
 //! an `ArcSwap` and never blocks; the sampler never touches a window handle.
 
-use crate::Sampler;
+use crate::{DetailNeeds, Sampler};
 use arc_swap::ArcSwap;
 use statline_core::model::Snapshot;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::path::PathBuf;
 use std::sync::{Arc, Condvar, Mutex};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 struct Control {
+    details: DetailNeeds,
     interval: Duration,
     stopping: bool,
     paused: bool,
@@ -25,15 +26,24 @@ struct Control {
 pub struct SamplerThread {
     control: Arc<(Mutex<Control>, Condvar)>,
     snapshot: Arc<ArcSwap<Snapshot>>,
-    details_visible: Arc<AtomicBool>,
     handle: Option<JoinHandle<()>>,
 }
 
 impl SamplerThread {
     /// Start sampling immediately, then once per `interval`.
     pub fn start(interval: Duration) -> Self {
+        Self::launch(interval, None)
+    }
+
+    /// Start the desktop sampler with per-user transfer accounting.
+    pub fn recording(interval: Duration, path: PathBuf) -> Self {
+        Self::launch(interval, Some(path))
+    }
+
+    fn launch(interval: Duration, path: Option<PathBuf>) -> Self {
         let control = Arc::new((
             Mutex::new(Control {
+                details: DetailNeeds::default(),
                 interval: interval.max(Duration::from_millis(100)),
                 stopping: false,
                 paused: false,
@@ -43,21 +53,18 @@ impl SamplerThread {
             Condvar::new(),
         ));
         let snapshot = Arc::new(ArcSwap::from_pointee(Snapshot::default()));
-        let details_visible = Arc::new(AtomicBool::new(false));
 
         let worker_control = Arc::clone(&control);
         let worker_snapshot = Arc::clone(&snapshot);
-        let worker_process = Arc::clone(&details_visible);
 
         let handle = std::thread::Builder::new()
             .name(String::from("statline-sampler"))
-            .spawn(move || run(worker_control, worker_snapshot, worker_process))
+            .spawn(move || run(worker_control, worker_snapshot, path))
             .ok();
 
         Self {
             control,
             snapshot,
-            details_visible,
             handle,
         }
     }
@@ -72,7 +79,18 @@ impl SamplerThread {
     /// The next tick picks this up; there is no wake-up, so closing every
     /// process surface simply lets the next tick omit the table.
     pub fn set_detail_surfaces(&self, enabled: bool) {
-        self.details_visible.store(enabled, Ordering::Relaxed);
+        self.set_details(if enabled {
+            DetailNeeds::ALL
+        } else {
+            DetailNeeds::default()
+        });
+    }
+
+    pub fn set_details(&self, needs: DetailNeeds) {
+        let (lock, _) = &*self.control;
+        lock.lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .details = needs;
     }
 
     /// Change the cadence. Takes effect after the current tick.
@@ -137,13 +155,14 @@ impl Drop for SamplerThread {
 fn run(
     control: Arc<(Mutex<Control>, Condvar)>,
     snapshot: Arc<ArcSwap<Snapshot>>,
-    details_visible: Arc<AtomicBool>,
+    path: Option<PathBuf>,
 ) {
     let mut sampler = Sampler::new();
+    sampler.transfers = crate::transfers::Recorder::new(path);
 
     loop {
         let started = Instant::now();
-        {
+        let needs = {
             let (lock, _) = &*control;
             let state = lock.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
             if state.safe_mode != sampler.safe_mode() {
@@ -160,8 +179,13 @@ fn run(
                     log::info!("wifi details on; Windows may ask for location permission");
                 }
             }
-        }
-        sampler.set_detail_surfaces(details_visible.load(Ordering::Relaxed));
+            if state.safe_mode {
+                DetailNeeds::default()
+            } else {
+                state.details
+            }
+        };
+        sampler.set_details(needs);
         snapshot.store(Arc::new(sampler.sample()));
 
         let (lock, cvar) = &*control;

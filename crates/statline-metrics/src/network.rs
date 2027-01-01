@@ -11,7 +11,8 @@ use std::time::Duration;
 
 #[derive(Debug, Default)]
 pub struct NetworkState {
-    previous: HashMap<String, (u64, u64)>,
+    previous: HashMap<u64, (u64, u64)>,
+    current: HashMap<u64, (u64, u64)>,
     session_rx: u64,
     session_tx: u64,
 }
@@ -27,17 +28,19 @@ impl NetworkState {
     /// totals still update.
     pub fn update(
         &mut self,
-        interfaces: Vec<(String, u64, u64, u64, bool)>,
+        interfaces: impl IntoIterator<Item = (u64, String, u64, u64, u64, bool)>,
         elapsed: Option<Duration>,
     ) -> NetworkSample {
         let seconds = elapsed.map(|d| d.as_secs_f64()).filter(|s| *s > 0.0);
 
-        let mut adapters = Vec::with_capacity(interfaces.len());
+        let interfaces = interfaces.into_iter();
+        let mut adapters = Vec::with_capacity(interfaces.size_hint().1.unwrap_or(0).min(256));
+        self.current.clear();
         let mut total_rx = 0.0;
         let mut total_tx = 0.0;
 
-        for (name, in_octets, out_octets, link_speed_bps, wireless) in interfaces {
-            let (rx, tx) = match (self.previous.get(&name), seconds) {
+        for (id, name, in_octets, out_octets, link_speed_bps, wireless) in interfaces {
+            let (rx, tx) = match (self.previous.get(&id), seconds) {
                 (Some(&(prev_in, prev_out)), Some(seconds)) => {
                     let rx = in_octets.saturating_sub(prev_in) as f64 / seconds;
                     let tx = out_octets.saturating_sub(prev_out) as f64 / seconds;
@@ -52,7 +55,7 @@ impl NetworkState {
                 _ => (0.0, 0.0),
             };
 
-            self.previous.insert(name.clone(), (in_octets, out_octets));
+            self.current.insert(id, (in_octets, out_octets));
             total_rx += rx;
             total_tx += tx;
             adapters.push(AdapterSample {
@@ -65,8 +68,7 @@ impl NetworkState {
         }
 
         // Forget interfaces that disappeared so a re-plug starts clean.
-        let live: Vec<String> = adapters.iter().map(|a| a.name.clone()).collect();
-        self.previous.retain(|name, _| live.contains(name));
+        std::mem::swap(&mut self.previous, &mut self.current);
 
         adapters.sort_by(|a, b| a.name.cmp(&b.name));
 
@@ -85,8 +87,35 @@ impl NetworkState {
 mod tests {
     use super::*;
 
-    fn iface(name: &str, rx: u64, tx: u64) -> (String, u64, u64, u64, bool) {
-        (name.to_string(), rx, tx, 866_000_000, name == "Wi-Fi")
+    fn iface(name: &str, rx: u64, tx: u64) -> (u64, String, u64, u64, u64, bool) {
+        (
+            u64::from(name == "Wi-Fi"),
+            name.to_string(),
+            rx,
+            tx,
+            866_000_000,
+            name == "Wi-Fi",
+        )
+    }
+
+    #[test]
+    fn same_label_and_reconnections_keep_distinct_baselines() {
+        let mut state = NetworkState::new();
+        let a = iface("Ethernet", 100, 0);
+        let mut b = iface("Ethernet", 500, 0);
+        b.0 = 2;
+        state.update([a.clone(), b.clone()], None);
+        let elapsed = Some(Duration::from_secs(1));
+        b.2 += 25;
+        assert_eq!(
+            state
+                .update([a.clone(), b.clone()], elapsed)
+                .rx_bytes_per_sec,
+            25.0
+        );
+        state.update([a], elapsed);
+        b.2 += 10000;
+        assert_eq!(state.update([b], elapsed).rx_bytes_per_sec, 0.0);
     }
 
     #[test]

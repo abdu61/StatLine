@@ -8,13 +8,15 @@ use statline_core::units::{
 };
 use statline_render::{Align, Color, Palette, Surface, TextEngine, radius};
 
-/// Series kept for the sparklines, oldest first, 0..=100.
+/// Sparklines, oldest first. Network rates are in bytes/s, others in percent.
 #[derive(Debug, Default, Clone)]
 pub struct History {
     pub cpu: Vec<f32>,
     pub memory: Vec<f32>,
     pub gpu: Vec<f32>,
     pub disk: Vec<f32>,
+    pub download: Vec<f32>,
+    pub upload: Vec<f32>,
 }
 
 /// The module a strip segment belongs to, used to focus the matching card.
@@ -89,6 +91,13 @@ pub struct ProcessRow {
     pub memory: String,
 }
 
+#[derive(Debug, Clone, Default)]
+pub struct NetworkRow {
+    pub name: String,
+    pub connections: String,
+    pub rates: Option<(String, String)>,
+}
+
 /// One line of per-module detail, e.g. a volume or an adapter.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct DetailRow {
@@ -116,6 +125,9 @@ pub struct Model {
     pub cores: Vec<CoreReadout>,
     /// Busiest processes in the selected metric, already sorted.
     pub processes: Vec<ProcessRow>,
+    pub network_apps: Vec<NetworkRow>,
+    /// Download and upload share one vertical scale for direct comparison.
+    pub traffic: Option<[Row; 2]>,
     pub process_heading: String,
     pub process_status: &'static str,
     /// Module the panel was opened from, highlighted and used to sort processes.
@@ -125,6 +137,32 @@ pub struct Model {
 /// Process rows the flyout shows (the companion shows more).
 pub const PROCESS_ROWS: usize = 5;
 pub(crate) const WAITING: &str = "Waiting for process data…";
+
+fn transfer_rows(rows: &mut Vec<DetailRow>, snapshot: &Snapshot, units: UnitSystem, network: bool) {
+    let totals = snapshot.transfers;
+    let (bytes, first, second) = if network {
+        (totals.network, "Downloaded", "Uploaded")
+    } else {
+        (totals.disk, "Total read", "Total written")
+    };
+    if let Some((a, b)) = bytes {
+        let [year, month, day] = totals.since;
+        rows.push(DetailRow {
+            label: "Tracking since".into(),
+            value: if totals.saved {
+                format!("{year:04}-{month:02}-{day:02}")
+            } else {
+                format!("{year:04}-{month:02}-{day:02} · Not saved")
+            },
+        });
+        for (label, value) in [(first, a), (second, b)] {
+            rows.push(DetailRow {
+                label: label.into(),
+                value: format_bytes(value, units),
+            });
+        }
+    }
+}
 
 fn series(values: &[f32], latest: f32) -> Vec<f32> {
     let mut series = values.to_vec();
@@ -161,6 +199,7 @@ pub fn model_with_units(
 ) -> Model {
     let temp = |celsius: f32| format_temperature_in(celsius, temperature);
     let overview = focus.is_none();
+    let mut traffic = None;
     let mut rows = Vec::new();
     let mut detail_rows = Vec::new();
     let mut cores = Vec::new();
@@ -460,6 +499,7 @@ pub fn model_with_units(
                         format_rate(disk.write_bytes_per_sec, units)
                     ),
                 });
+                transfer_rows(&mut detail_rows, snapshot, units, false);
                 for activity in &disk.disks {
                     detail_rows.push(DetailRow {
                         label: format!("Disk {}", activity.name),
@@ -532,6 +572,25 @@ pub fn model_with_units(
             });
 
             if focus == Some(Focus::Network) {
+                if !network.adapters.is_empty() {
+                    let peak = history
+                        .download
+                        .iter()
+                        .chain(&history.upload)
+                        .copied()
+                        .fold(1.0_f32, f32::max);
+                    let trend = |label, rate, values: &[f32]| Row {
+                        label,
+                        value: format_rate_short(rate, units),
+                        series: values.iter().map(|value| value / peak * 100.0).collect(),
+                        ..Default::default()
+                    };
+                    traffic = Some([
+                        trend("↓ Download", network.rx_bytes_per_sec, &history.download),
+                        trend("↑ Upload", network.tx_bytes_per_sec, &history.upload),
+                    ]);
+                }
+                transfer_rows(&mut detail_rows, snapshot, units, true);
                 for adapter in &network.adapters {
                     let link = format_link_speed(adapter.link_speed_bps);
                     let label = if link.is_empty() {
@@ -708,16 +767,35 @@ pub fn model_with_units(
         }
     }
 
-    // CPU and Memory ask "which app is responsible"; GPU asks the same question
-    // of its own counter. Disk, Network, Battery and System have no per-app
-    // data, so their focused view has no process table.
+    let network_apps = if focus == Some(Focus::Network) {
+        snapshot
+            .network_apps
+            .as_deref()
+            .unwrap_or_default()
+            .iter()
+            .map(|app| NetworkRow {
+                name: app.name.clone(),
+                connections: app.connections.to_string(),
+                rates: app.rates.map(|(down, up)| {
+                    (format_rate_short(down, units), format_rate_short(up, units))
+                }),
+            })
+            .collect()
+    } else {
+        Vec::new()
+    };
     let process_status = match (&snapshot.processes, focus) {
+        (_, Some(Focus::Network)) if snapshot.network_apps.is_some() => {
+            "No established TCP connections"
+        }
+        (Some(_), Some(Focus::Network)) => "TCP connection data unavailable",
         (_, Some(Focus::Gpu)) if snapshot.gpu.is_none() => unavailable(focus),
         (None, _) => WAITING,
         (Some(_), Some(Focus::Gpu)) => "No GPU activity reported",
         _ => "No process data available",
     };
     let process_heading = match (focus, snapshot.processes.as_ref()) {
+        (Some(Focus::Network), _) => String::from("Connected apps"),
         (None | Some(Focus::Cpu), Some(sample)) if !sample.top.is_empty() => {
             match sample.cpu_interval {
                 Some(interval) => format!("Top processes · {:.0} s avg", interval.as_secs_f32()),
@@ -792,6 +870,8 @@ pub fn model_with_units(
         detail_rows,
         cores,
         processes,
+        network_apps,
+        traffic,
         process_status,
         process_heading,
         focus,
@@ -820,10 +900,18 @@ const MAX_HEIGHT: f32 = 520.0;
 const STATUS: f32 = 36.0;
 
 impl Model {
+    pub(crate) fn table_len(&self) -> usize {
+        if self.focus == Some(Focus::Network) {
+            self.network_apps.len()
+        } else {
+            self.processes.len()
+        }
+    }
+
     pub(crate) fn has_process_table(&self) -> bool {
         matches!(
             self.focus,
-            None | Some(Focus::Cpu | Focus::Memory | Focus::Gpu)
+            None | Some(Focus::Cpu | Focus::Memory | Focus::Gpu | Focus::Network)
         )
     }
 
@@ -849,7 +937,13 @@ impl Model {
     fn detail_limit(&self) -> usize {
         self.detail_rows
             .len()
-            .min(if self.has_process_table() { 5 } else { 14 })
+            .min(if self.focus == Some(Focus::Network) {
+                8
+            } else if self.has_process_table() {
+                5
+            } else {
+                14
+            })
     }
 
     fn content_height(&self) -> f32 {
@@ -882,10 +976,10 @@ pub fn height(model: &Model, scale: f32) -> f32 {
     let table = if model.has_process_table() {
         // Reserve the table while the first process query is pending.
         let limit = model.process_limit();
-        let n = if model.processes.is_empty() && model.process_status == WAITING {
+        let n = if model.table_len() == 0 && model.process_status == WAITING {
             limit
         } else {
-            model.processes.len().clamp(1, limit)
+            model.table_len().clamp(1, limit)
         };
         10.0 + 37.0 + 23.0 * n as f32
     } else {
@@ -1427,6 +1521,65 @@ mod tests {
         assert_eq!(show(Some(800), Some(2000)).detail_rows[0].value, "800 MHz");
         assert_eq!(show(None, Some(2000)).detail_rows[0].label, "Base clock");
         assert_eq!(show(Some(3200), None).detail_rows[0].value, "3.20 GHz");
+    }
+
+    #[test]
+    fn focused_network_separates_totals_and_tcp_activity() {
+        use statline_core::model::{AdapterSample, NetworkApp, NetworkSample};
+        let mut s = snapshot();
+        s.network = Some(NetworkSample {
+            adapters: vec![AdapterSample::default()],
+            session_rx_bytes: 4096,
+            ..Default::default()
+        });
+        s.transfers.network = Some((10 << 30, 3 << 30));
+        s.transfers.since = [2027, 1, 1];
+        s.transfers.saved = true;
+        let history = History {
+            download: vec![100.0, 500.0],
+            upload: vec![100.0, 250.0],
+            ..Default::default()
+        };
+        let build =
+            |s: &Snapshot| model_focused(s, &history, Some(Focus::Network), UnitSystem::Binary);
+        assert_eq!(build(&s).process_status, WAITING);
+        s.network_apps = Some(Vec::new());
+        assert_eq!(build(&s).process_status, "No established TCP connections");
+        s.network_apps = Some(vec![NetworkApp {
+            name: "Browser".into(),
+            connections: 4,
+            rates: None,
+        }]);
+        let view = build(&s);
+        assert!(view.has_process_table());
+        assert_eq!(view.table_len(), 1);
+        assert_eq!(view.network_apps[0].connections, "4");
+        assert!(view.network_apps[0].rates.is_none());
+        assert_eq!(view.detail_rows[0].value, "2027-01-01");
+        assert_eq!(view.detail_rows[1].value, "10 GiB");
+        assert_eq!(view.detail_rows[2].value, "3.0 GiB");
+        assert!(view.detail_rows.last().unwrap().value.contains("4.0 KiB"));
+        let traffic = view.traffic.unwrap();
+        assert_eq!(traffic[0].series, [20.0, 100.0]);
+        assert_eq!(traffic[1].series, [20.0, 50.0]);
+        s.transfers.saved = false;
+        assert!(build(&s).detail_rows[0].value.contains("Not saved"));
+    }
+
+    #[test]
+    fn disk_totals_use_selected_units_and_keep_live_readings() {
+        let mut s = snapshot();
+        s.disk = Some(Default::default());
+        s.transfers.disk = Some((2_000_000, 1_000_000));
+        let m = model_focused(
+            &s,
+            &History::default(),
+            Some(Focus::Disk),
+            UnitSystem::Decimal,
+        );
+        assert_eq!(m.detail_rows[0].label, "Read / write");
+        assert_eq!(m.detail_rows[2].value, "2.0 MB");
+        assert_eq!(m.detail_rows[3].value, "1.0 MB");
     }
 
     #[test]

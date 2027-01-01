@@ -9,6 +9,7 @@ use statline_config::{Accent, Density, Settings, StripPlacement, Temperature, Un
 use statline_core::APP_NAME;
 use statline_core::model::Snapshot;
 use statline_core::units::{TemperatureUnit, UnitSystem};
+use statline_metrics::DetailNeeds;
 use statline_metrics::thread::SamplerThread;
 use statline_render::{Color, Palette, Renderer, Surface};
 use statline_ui::{flyout, render, strip};
@@ -67,7 +68,7 @@ pub struct Host {
     /// `true` when the strip is a child of `Shell_TrayWnd` (ADR tier 1).
     parented: bool,
     /// Last detail-surface request, so transitions are logged once.
-    details_visible: bool,
+    details: DetailNeeds,
     /// Which side of the taskbar the strip is anchored to.
     placement: taskbar::Placement,
     /// Byte units used by the strip readouts.
@@ -105,7 +106,10 @@ impl Host {
         let height = strip_height(geometry.height() as f32, scale, inset);
 
         let renderer = Renderer::new()?;
-        let sampler = SamplerThread::start(Duration::from_millis(1000));
+        let sampler = SamplerThread::recording(
+            Duration::from_millis(1000),
+            statline_win::paths::local_dir().join("transfers-v1.json"),
+        );
         let (hwnd, parented) = create_window(height)?;
 
         let mut host = Self {
@@ -132,7 +136,7 @@ impl Host {
             last_rect: None,
             dashboard: Dashboard::new(palette, scale),
             parented,
-            details_visible: false,
+            details: DetailNeeds::default(),
             placement: taskbar::Placement::Right,
             units: UnitSystem::Binary,
             modules: strip::VisibleModules::default(),
@@ -166,11 +170,26 @@ impl Host {
     }
 
     fn sync_details(&mut self) {
-        let visible = self.flyout.is_open() || self.dashboard.is_open();
-        if self.details_visible != visible {
-            self.details_visible = visible;
-            self.sampler.set_detail_surfaces(visible);
-            log::info!("detail sampling {}", if visible { "on" } else { "off" });
+        use flyout::Focus;
+        let mut needs = DetailNeeds::default();
+        let mut include = |focus: Option<Focus>| {
+            needs.visible = true;
+            needs.processes |=
+                matches!(focus, None | Some(Focus::Cpu | Focus::Memory | Focus::Gpu));
+            needs.network |= focus == Some(Focus::Network);
+            needs.clocks |= matches!(focus, None | Some(Focus::Cpu));
+            needs.drives |= matches!(focus, None | Some(Focus::Disk));
+        };
+        if self.flyout.is_open() {
+            include(self.flyout.focus());
+        }
+        if self.dashboard.is_open() && self.dashboard.page() != statline_ui::dashboard::Page::About
+        {
+            include(self.dashboard.page().focus());
+        }
+        if self.details != needs {
+            self.details = needs;
+            self.sampler.set_details(needs);
         }
     }
 
@@ -627,6 +646,7 @@ pub fn select_dashboard_item(index: usize) {
     };
     with_host(|host| {
         host.dashboard.set_page(page);
+        host.sync_details();
         let snapshot = host.sampler.snapshot();
         host.dashboard
             .refresh(&mut host.renderer, &snapshot, host.flyout.history());

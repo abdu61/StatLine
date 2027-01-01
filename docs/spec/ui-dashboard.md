@@ -35,8 +35,11 @@ accent colour.
 - **Memory** — memory card (used/total, commit), cached row, top processes by working
   set, plus Battery and System.
 - **GPU** — utilization, VRAM, and vendor temperature/fan/power when available.
-- **Disk** — capacity/rate card, then per-volume used/total and temperature rows.
-- **Network** — compact down/up card, then per-adapter rates and session totals.
+- **Disk** — live rates, tracking date, aggregate bytes read and written, drive
+  identity, per-volume used/total and temperature rows.
+- **Network** — download and upload graphs with a shared scale, tracking date,
+  persistent totals, per-adapter rates and session totals. Connected apps
+  replace the secondary cards. Show TCP counts and available TCP rates.
 - **Battery / System** — hide Battery in the sidebar and cards when no valid reading
   exists. Reflow the grid and use the same visible order for clicks and shortcuts.
   If the current Battery page disappears, return to the overview. The System page

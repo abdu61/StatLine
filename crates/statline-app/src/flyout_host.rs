@@ -111,6 +111,10 @@ impl Flyout {
         if let Some(disk) = snapshot.disk.as_ref() {
             push_capped(&mut self.history.disk, disk.busy_percent);
         }
+        if let Some(network) = &snapshot.network {
+            push_capped(&mut self.history.download, network.rx_bytes_per_sec as f32);
+            push_capped(&mut self.history.upload, network.tx_bytes_per_sec as f32);
+        }
     }
 
     pub fn focus(&self) -> Option<flyout::Focus> {

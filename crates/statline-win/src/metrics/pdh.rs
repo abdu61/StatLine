@@ -12,8 +12,9 @@ use std::cell::RefCell;
 
 use windows::Win32::System::Performance::{
     PDH_FMT, PDH_FMT_COUNTERVALUE, PDH_FMT_COUNTERVALUE_ITEM_W, PDH_FMT_DOUBLE, PDH_HCOUNTER,
-    PDH_HQUERY, PdhAddEnglishCounterW, PdhCloseQuery, PdhCollectQueryData,
-    PdhGetFormattedCounterArrayW, PdhGetFormattedCounterValue, PdhOpenQueryA,
+    PDH_HQUERY, PDH_RAW_COUNTER_ITEM_W, PdhAddEnglishCounterW, PdhCloseQuery, PdhCollectQueryData,
+    PdhGetFormattedCounterArrayW, PdhGetFormattedCounterValue, PdhGetRawCounterArrayW,
+    PdhOpenQueryA,
 };
 use windows::core::{PCSTR, PCWSTR};
 
@@ -128,58 +129,102 @@ impl PdhCounter {
         self.visit_formatted(PDH_FMT(PDH_FMT_DOUBLE.0 | PDH_FMT_NOCAP100), row)
     }
 
-    fn visit_formatted(&self, format: PDH_FMT, mut row: impl FnMut(&[u16], f64)) -> Option<()> {
+    /// For physical-disk byte rates, FirstValue is the integer byte count
+    /// used to calculate the rate. Keep it exact even past 2^53 bytes.
+    pub(super) fn raw_total(&self) -> Option<u64> {
         let mut buffer = self.buffer.try_borrow_mut().ok()?;
-        for _ in 0..3 {
-            let mut count = 0u32;
-            let mut size = u32::try_from(std::mem::size_of_val(buffer.as_slice())).ok()?;
-            let items = buffer.as_mut_ptr().cast::<PDH_FMT_COUNTERVALUE_ITEM_W>();
-            let target = (!buffer.is_empty()).then_some(items);
-
-            // SAFETY: a missing target requests the size. Otherwise the u64
-            // buffer is 8-byte aligned and has the advertised byte length.
-            let status = unsafe {
-                PdhGetFormattedCounterArrayW(self.handle, format, &mut size, &mut count, target)
-            };
-            if status == PDH_MORE_DATA {
-                // An undersized non-null buffer need not return a reliable
-                // required size. Ask again with a null target in that case.
-                if target.is_some() {
-                    buffer.clear();
-                } else {
-                    buffer.resize(size.div_ceil(8) as usize, 0);
-                }
+        let count = fill_array(&mut buffer, |size, count, target| {
+            // SAFETY: live counter, valid outputs and the sized, aligned
+            // buffer supplied by fill_array (null for a size query).
+            unsafe { PdhGetRawCounterArrayW(self.handle, size, count, target) }
+        })?;
+        let items = buffer.as_ptr().cast::<PDH_RAW_COUNTER_ITEM_W>();
+        for index in 0..count {
+            // SAFETY: fill_array checked that all returned PDH items fit.
+            let item = unsafe { &*items.add(index) };
+            if item.szName.is_null() {
                 continue;
             }
-            if status != 0
-                || count as usize
-                    > std::mem::size_of_val(buffer.as_slice())
-                        / size_of::<PDH_FMT_COUNTERVALUE_ITEM_W>()
-            {
-                return None;
+            // SAFETY: PDH returned a NUL-terminated name inside this live buffer.
+            let name = unsafe { item.szName.as_wide() };
+            if is_total(name) {
+                return raw_bytes(item.RawValue.CStatus, item.RawValue.FirstValue);
             }
-            for index in 0..count as usize {
-                // SAFETY: PDH initialized these count items in the live buffer.
-                let item = unsafe { &*items.add(index) };
-                if !valid(item.FmtValue.CStatus) {
-                    continue;
-                }
-                // SAFETY: PDH_FMT_DOUBLE selects the double union member.
-                let value = unsafe { item.FmtValue.Anonymous.doubleValue };
-                if !value.is_finite() {
-                    continue;
-                }
-                let name = if item.szName.is_null() {
-                    &[][..]
-                } else {
-                    // SAFETY: the NUL-terminated instance name belongs to the
-                    // live PDH array and the closure can only borrow it.
-                    unsafe { item.szName.as_wide() }
-                };
-                row(name, value);
-            }
-            return Some(());
         }
+        None
+    }
+
+    fn visit_formatted(&self, format: PDH_FMT, mut row: impl FnMut(&[u16], f64)) -> Option<()> {
+        let mut buffer = self.buffer.try_borrow_mut().ok()?;
+        let count = fill_array(&mut buffer, |size, count, target| {
+            // SAFETY: a missing target requests the size. Otherwise the u64
+            // buffer is 8-byte aligned and has the advertised byte length.
+            unsafe { PdhGetFormattedCounterArrayW(self.handle, format, size, count, target) }
+        })?;
+        let items = buffer.as_ptr().cast::<PDH_FMT_COUNTERVALUE_ITEM_W>();
+        for index in 0..count {
+            // SAFETY: PDH initialized these count items in the live buffer.
+            let item = unsafe { &*items.add(index) };
+            if !valid(item.FmtValue.CStatus) {
+                continue;
+            }
+            // SAFETY: PDH_FMT_DOUBLE selects the double union member.
+            let value = unsafe { item.FmtValue.Anonymous.doubleValue };
+            if !value.is_finite() {
+                continue;
+            }
+            let name = if item.szName.is_null() {
+                &[][..]
+            } else {
+                // SAFETY: the NUL-terminated instance name belongs to the
+                // live PDH array and the closure can only borrow it.
+                unsafe { item.szName.as_wide() }
+            };
+            row(name, value);
+        }
+        Some(())
+    }
+}
+
+/// Share the aligned scratch buffer between raw and formatted wildcard
+/// reads. An undersized non-null buffer may not return a reliable size,
+/// so retry with a null target before growing it.
+fn fill_array<T>(
+    buffer: &mut Vec<u64>,
+    read: impl Fn(&mut u32, &mut u32, Option<*mut T>) -> u32,
+) -> Option<usize> {
+    const { assert!(align_of::<T>() <= align_of::<u64>() && size_of::<T>() > 0) }
+    for _ in 0..3 {
+        let mut count = 0u32;
+        let bytes = std::mem::size_of_val(buffer.as_slice());
+        let mut size = u32::try_from(bytes).ok()?;
+        let target = (!buffer.is_empty()).then_some(buffer.as_mut_ptr().cast::<T>());
+        let status = read(&mut size, &mut count, target);
+        if status == PDH_MORE_DATA {
+            if target.is_some() {
+                buffer.clear();
+            } else {
+                buffer.resize(size.div_ceil(8) as usize, 0);
+            }
+            continue;
+        }
+        let count = count as usize;
+        return (status == 0 && count <= bytes / size_of::<T>()).then_some(count);
+    }
+    None
+}
+
+pub(super) fn is_total(name: &[u16]) -> bool {
+    name.len() == 6
+        && name.iter().zip(b"_total").all(|(&unit, expected)| {
+            u8::try_from(unit).is_ok_and(|c| c.eq_ignore_ascii_case(expected))
+        })
+}
+
+fn raw_bytes(status: u32, value: i64) -> Option<u64> {
+    if valid(status) {
+        u64::try_from(value).ok()
+    } else {
         None
     }
 }
@@ -187,6 +232,17 @@ impl PdhCounter {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn byte_counters_reject_bad_status_and_preserve_exact_values_and_resets() {
+        assert_eq!(raw_bytes(1, (1 << 54) + 7), Some((1 << 54) + 7));
+        assert_eq!(raw_bytes(0, 0), Some(0));
+        assert_eq!(raw_bytes(0, -1), None);
+        assert_eq!(raw_bytes(0xC000_0BBA, 42), None);
+        assert!(is_total(&"_Total".encode_utf16().collect::<Vec<_>>()));
+        assert!(is_total(&"_total".encode_utf16().collect::<Vec<_>>()));
+        assert!(!is_total(&"0 C:".encode_utf16().collect::<Vec<_>>()));
+    }
 
     #[test]
     fn new_and_unchanged_counter_data_are_valid() {

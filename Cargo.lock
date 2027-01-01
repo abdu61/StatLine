@@ -129,6 +129,8 @@ version = "0.3.0"
 dependencies = [
  "arc-swap",
  "log",
+ "serde",
+ "serde_json",
  "statline-core",
  "statline-win",
 ]

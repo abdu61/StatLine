@@ -2,6 +2,14 @@
 
 **Status:** complete · 2026-10-24
 
+## 2027-01-01
+
+Added persistent counters with restart, rollback, overflow and corruption
+tests. The sampler shares one system-counter query and reuses disk buffers.
+The two detail windows request a union of providers. Network-only sampling
+skips unrelated process groups. Windows returned 15 remote TCP connections
+across six PIDs with no byte counters enabled on the reference machine.
+
 ## 2026-12-26 · Hardware identification
 
 Cache CPU brand and topology, preserving core indices through invalid deltas.

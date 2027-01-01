@@ -2,6 +2,13 @@
 
 **Status:** in progress · overview window with live cards and the process table
 
+## 2027-01-01
+
+Network has separate download and upload graphs with a shared peak and up
+to 60 samples. The connection table gets the space below the detail rows.
+Reviewed dark 100% and light 125% snapshots. Disk shows the tracking date
+and aggregate transfer totals above the drive list.
+
 ## 2026-12-26 · PCs without a battery
 
 Dashboard, details and sidebar omit Battery when readings are unavailable.

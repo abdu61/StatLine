@@ -2,6 +2,13 @@
 
 **Status:** in progress · opens, closes and shows the live process table
 
+## 2027-01-01
+
+Verified the Network and Disk flyouts at 125% with real taskbar clicks.
+Both show persistent totals and a start date. Network preserves session
+traffic and shows connected app names and TCP counts. Synthetic snapshots
+cover partial rate support and the count-only fallback.
+
 ## 2026-12-26 · Hardware identification
 
 The focused CPU view includes its model, core counts, threads and boost.

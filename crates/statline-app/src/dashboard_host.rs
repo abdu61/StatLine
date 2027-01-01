@@ -136,6 +136,10 @@ impl Dashboard {
         }
     }
 
+    pub fn page(&self) -> Page {
+        self.page
+    }
+
     pub fn is_open(&self) -> bool {
         with_companion(|_| ()).is_some()
     }
