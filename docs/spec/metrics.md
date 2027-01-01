@@ -81,7 +81,8 @@ counters and would duplicate rows and inflate the total. Per-adapter rows for th
 flyout, including `TransmitLinkSpeed` and the 802.11 flag. SSID and signal quality come
 from `wlanapi` (`WlanQueryInterface` / `wlan_intf_opcode_current_connection`), cached
 with the interface list and only queried with permission while Network is visible (~12 ms per
-refresh). Strip rates use three significant digits; the segment reserves a fixed width
+refresh). Carry the opt-in flag on the regular sample so the UI can reserve
+the SSID line before a query finishes. Strip rates use three significant digits; the segment reserves a fixed width
 for the widest value (`99.9 MiB/s`).
 
 **App speeds**

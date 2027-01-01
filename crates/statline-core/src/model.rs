@@ -201,6 +201,8 @@ pub struct NetworkSample {
     pub session_rx_bytes: u64,
     /// Bytes sent since the app started.
     pub session_tx_bytes: u64,
+    /// Whether to reserve space for wireless details before the first query.
+    pub wifi_details_enabled: bool,
     /// Connected WLAN details, when the machine is on Wi-Fi.
     pub wifi: Option<WifiSample>,
 }

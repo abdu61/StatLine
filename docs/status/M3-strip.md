@@ -4,6 +4,14 @@
 
 ## 2027-01-01
 
+In 0.4.1 both Network readings center in the existing slot and share
+the adjacent modules' text area. A Direct2D pixel test checks idle
+readings at 100%, 125%, 150% and 200%. Reviewed full and compact
+snapshots, including asymmetric rates. No new text measurements.
+The median CPU time per redraw in 11 paired release runs of 500 frames
+at 125% was 563 µs with centering and 594 µs in the previous benchmark
+binary. This measures drawing only. The two timing ranges overlap.
+
 All 20 strip PNGs were identical after enabling text layout reuse. Over
 11 paired runs of 500 redraws each at 125% DPI, median CPU per redraw
 fell from 750 to 531 µs and wall time from 1.042 to 0.929 ms.

@@ -40,6 +40,12 @@ to open the matching page. Keep the title, header height and outer size.
   `y = strip.top − height − 8`; if it would leave the monitor, open below.
 - Clicking a different segment switches the existing panel directly to that metric.
   The table highlights the selected ranking for CPU, private working set or GPU.
+- While open, ignore small horizontal tray shifts if the same-size segment
+  still overlaps its original position. Re-anchor on a new click, a new
+  taskbar row, a resize or a larger move.
+- Focused flyouts omit the Battery and System footer. Network reserves three
+  app rows across loading, empty, active and connection-only states. With Wi-Fi
+  details enabled, reserve the SSID line while a wireless adapter is present.
 - Close on focus loss, Esc or another click on the selected segment.
 - Compact dense CPU grids and summarize overflow detail rows to fit the monitor.
 - Updates live from the same snapshot; no separate sampling.

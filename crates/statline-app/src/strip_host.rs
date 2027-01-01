@@ -363,7 +363,7 @@ impl Host {
             bottom: screen_top + self.height as i32,
         };
         if self.flyout.is_open() {
-            self.flyout.set_anchor(segment_anchor(
+            self.flyout.follow_anchor(segment_anchor(
                 rect,
                 self.flyout.focus(),
                 &segments,

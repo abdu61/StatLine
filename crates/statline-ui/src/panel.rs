@@ -204,12 +204,7 @@ impl Panel<'_> {
         let size = if compact { 12.0 } else { 13.0 };
         let line = if compact { 23.0 } else { 26.0 };
         let header = if compact { 31.0 } else { 36.0 };
-        let pending = compact && model.table_pending();
-        let rows = if pending {
-            limit
-        } else {
-            model.table_len().min(limit).max(1)
-        };
+        let rows = model.table_rows(limit, compact);
         let h = header + rows as f32 * line + 6.0;
         self.card((x, y, w, h));
         let x = x + pad;
@@ -236,7 +231,7 @@ impl Panel<'_> {
                 || model
                     .network_apps
                     .iter()
-                    .take(limit)
+                    .take(rows)
                     .any(|app| app.rates.is_some());
             let cell = if compact { 79.0 } else { 120.0 };
             let right = if rates { 2.0 * cell } else { 110.0 };
@@ -279,7 +274,7 @@ impl Panel<'_> {
                     p.accent,
                 );
             }
-            for (index, app) in model.network_apps.iter().take(limit).enumerate() {
+            for (index, app) in model.network_apps.iter().take(rows).enumerate() {
                 let top = y + header + index as f32 * line + 2.0;
                 self.label(
                     &app.name,

@@ -373,6 +373,7 @@ impl Sampler {
         });
 
         let mut sample = self.network.update(counters, elapsed);
+        sample.wifi_details_enabled = self.wifi_details;
         sample.wifi = self
             .wifi
             .as_ref()

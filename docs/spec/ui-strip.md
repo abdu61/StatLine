@@ -14,6 +14,8 @@ The strip is the product. Everything else is optional depth.
 
 - Network goes first by default. Reserve fixed slots based on the widest sample
   for each type so a reading or an unavailable provider cannot shift the others.
+  Center each Network reading horizontally within its slot. Line up the two
+  readings with the heading and percentage of neighboring modules.
 - Comfortable uses an 8 DIP vertical inset and Compact uses 14 DIP. Both shrink
   the inset for short bars and cap the strip at 40 DIP. Below 26 DIP use the tray.
 - Horizontal padding is 4 DIP or 2 DIP in Compact. Minimum widths are 36 and 30 DIP
@@ -61,9 +63,9 @@ Numeric values use tabular figures so digits do not jitter between frames.
 
 ## Interaction
 
-- Left click on a segment → the flyout opens focused on that module: only its card,
-  its detail rows (per-core bars, volumes, adapters), plus System and any available Battery status. CPU,
-  GPU and Memory show the matching process table. Click another segment to switch.
+- Left click on a segment to open its card and detail rows (per-core bars,
+  volumes, adapters). CPU, GPU and Memory show the matching process table.
+  Network shows three app slots. Click another segment to switch.
 - A click includes the surrounding padding and half of each gap. Press and
   release must refer to the same visible metric.
 - Right click opens the same menu as the tray icon. Dashboard opens or restores

@@ -120,6 +120,7 @@ fn synthetic() -> Snapshot {
             }],
             session_rx_bytes: 8_400_000_000,
             session_tx_bytes: 1_200_000_000,
+            wifi_details_enabled: true,
             wifi: Some(statline_core::model::WifiSample {
                 ssid: String::from("StatLine-5G"),
                 signal_percent: 82,
@@ -278,10 +279,29 @@ pub fn run(dir: &Path) -> Result<(), Box<dyn std::error::Error>> {
         }
     }
 
-    for (name, available) in [("compact", 220), ("crowded", 114), ("single", 40)] {
-        let mut live = segments.clone();
-        let metrics = render::fit(&mut renderer.text, &mut live, 1.0, available, true);
-        let mut surface = renderer.surface(metrics.width.ceil() as u32, 26)?;
+    for (name, available) in [
+        ("compact", 220),
+        ("crowded", 114),
+        ("single", 40),
+        ("idle", 500),
+        ("asymmetric", 500),
+    ] {
+        let mut sample = snapshot.clone();
+        let compact = !matches!(name, "idle" | "asymmetric");
+        if !compact {
+            if let Some(net) = &mut sample.network {
+                net.rx_bytes_per_sec = if name == "idle" {
+                    0.0
+                } else {
+                    99.9 * 1_048_576.0
+                };
+                net.tx_bytes_per_sec = 0.0;
+            }
+        }
+        let mut live = strip::segments(&sample);
+        let metrics = render::fit(&mut renderer.text, &mut live, 1.0, available, compact);
+        let height = if compact { 26 } else { 40 };
+        let mut surface = renderer.surface(metrics.width.ceil() as u32, height)?;
         render::render(
             &mut surface,
             &mut renderer.text,
@@ -291,7 +311,7 @@ pub fn run(dir: &Path) -> Result<(), Box<dyn std::error::Error>> {
                 widths: &metrics.widths,
                 hovered: Some(0),
                 scale: 1.0,
-                height: 26.0,
+                height: height as f32,
             },
         );
         let path = dir.join(format!("strip-{name}.png"));
@@ -721,13 +741,15 @@ pub fn run(dir: &Path) -> Result<(), Box<dyn std::error::Error>> {
             ("cpu", Focus::Cpu),
             ("network", Focus::Network),
             ("network-counts", Focus::Network),
+            ("network-one", Focus::Network),
+            ("network-empty", Focus::Network),
             ("disk", Focus::Disk),
             ("loading", Focus::Memory),
         ] {
             if name == "loading" {
                 demo.processes = None;
             }
-            let model = flyout::model_focused(
+            let mut model = flyout::model_focused(
                 if name == "network-counts" {
                     &counts
                 } else {
@@ -737,6 +759,11 @@ pub fn run(dir: &Path) -> Result<(), Box<dyn std::error::Error>> {
                 Some(focus),
                 Default::default(),
             );
+            if name == "network-one" {
+                model.network_apps.truncate(1);
+            } else if name == "network-empty" {
+                model.network_apps.clear();
+            }
             let mut canvas = renderer.surface(
                 flyout::width(scale).ceil() as u32,
                 flyout::height(&model, scale).ceil() as u32,

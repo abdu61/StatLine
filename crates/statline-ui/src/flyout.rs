@@ -137,6 +137,7 @@ pub struct Model {
 
 /// Process rows the flyout shows (the companion shows more).
 pub const PROCESS_ROWS: usize = 5;
+const NETWORK_ROWS: usize = 3;
 pub(crate) const WAITING: &str = "Waiting for process data…";
 
 fn transfer_rows(rows: &mut Vec<DetailRow>, snapshot: &Snapshot, units: UnitSystem, network: bool) {
@@ -608,10 +609,17 @@ pub fn model_with_units(
                         ),
                     });
                 }
-                if let Some(wifi) = network.wifi.as_ref() {
+                // On first open the strip sample predates the opt-in WLAN query.
+                // Keep the app table in place while the result arrives.
+                if network.wifi_details_enabled && network.adapters.iter().any(|a| a.wireless) {
                     detail_rows.push(DetailRow {
                         label: String::from("SSID"),
-                        value: format!("{} \u{00b7} {}% signal", wifi.ssid, wifi.signal_percent),
+                        value: network.wifi.as_ref().map_or_else(
+                            || String::from("—"),
+                            |wifi| {
+                                format!("{} \u{00b7} {}% signal", wifi.ssid, wifi.signal_percent)
+                            },
+                        ),
                     });
                 }
                 detail_rows.push(DetailRow {
@@ -626,7 +634,11 @@ pub fn model_with_units(
         }
     }
 
-    let battery_row = snapshot.battery.as_ref().map(|battery| {
+    if let Some(battery) = snapshot
+        .battery
+        .as_ref()
+        .filter(|_| overview || focus == Some(Focus::Battery))
+    {
         let mut detail = match battery.seconds_left {
             Some(seconds) => format!(
                 "{} remaining{}",
@@ -644,16 +656,18 @@ pub fn model_with_units(
         if let Some(cycles) = battery.cycle_count {
             detail.push_str(&format!(" \u{00b7} {cycles} cycles"));
         }
-        Row {
+        rows.push(Row {
             label: "Battery",
             value: format_percent(battery.percent),
             detail,
             series: Vec::new(),
             ..Row::default()
-        }
-    });
+        });
+    }
 
-    let system_row = (snapshot.thermal.is_some() || snapshot.system.is_some()).then(|| {
+    if (overview || focus == Some(Focus::System))
+        && (snapshot.thermal.is_some() || snapshot.system.is_some())
+    {
         let detail = match snapshot.system.as_ref() {
             Some(system) if snapshot.thermal.is_none() => format!(
                 "Uptime · {} threads · {} handles",
@@ -667,7 +681,7 @@ pub fn model_with_units(
             ),
             None => String::from("ACPI thermal zone"),
         };
-        Row {
+        rows.push(Row {
             label: "System",
             value: snapshot
                 .thermal
@@ -683,17 +697,7 @@ pub fn model_with_units(
             detail,
             series: Vec::new(),
             ..Row::default()
-        }
-    });
-
-    // Available status cards stay visible in every focused view. The System page
-    // puts its own card first; everything else keeps Battery then System.
-    if focus == Some(Focus::System) {
-        rows.extend(system_row);
-        rows.extend(battery_row);
-    } else {
-        rows.extend(battery_row);
-        rows.extend(system_row);
+        });
     }
 
     if focus == Some(Focus::Battery) {
@@ -786,11 +790,22 @@ pub fn model_with_units(
         Vec::new()
     };
     use statline_core::model::NetworkSource;
+    // The first frame normally comes from a strip-only sample. Keep the
+    // speed columns in place until Windows reports a connection fallback.
+    let network_source = if focus == Some(Focus::Network)
+        && snapshot.network_apps.is_none()
+        && snapshot.processes.is_none()
+        && snapshot.network_source == NetworkSource::Connections
+    {
+        NetworkSource::Measuring
+    } else {
+        snapshot.network_source
+    };
     let process_status = match (&snapshot.processes, focus) {
-        (_, Some(Focus::Network)) if snapshot.network_source == NetworkSource::Measuring => {
+        (_, Some(Focus::Network)) if network_source == NetworkSource::Measuring => {
             "Measuring app speeds…"
         }
-        (_, Some(Focus::Network)) if snapshot.network_source == NetworkSource::Sockets => {
+        (_, Some(Focus::Network)) if network_source == NetworkSource::Sockets => {
             "No recent app traffic"
         }
         (_, Some(Focus::Network)) if snapshot.network_apps.is_some() => "No connected apps",
@@ -801,7 +816,7 @@ pub fn model_with_units(
         _ => "No process data available",
     };
     let process_heading = match (focus, snapshot.processes.as_ref()) {
-        (Some(Focus::Network), _) if snapshot.network_source != NetworkSource::Connections => {
+        (Some(Focus::Network), _) if network_source != NetworkSource::Connections => {
             String::from("App speeds")
         }
         (Some(Focus::Network), _) => String::from("Connected apps"),
@@ -880,7 +895,7 @@ pub fn model_with_units(
         cores,
         processes,
         network_apps,
-        network_source: snapshot.network_source,
+        network_source,
         traffic,
         process_status,
         process_heading,
@@ -908,15 +923,24 @@ const DASHBOARD_BUTTON: crate::panel::Rect = (WIDTH - PAD - 94.0, 8.0, 94.0, 30.
 const SUMMARY_ROW: f32 = 42.0;
 const DETAIL: f32 = 22.0;
 const MAX_HEIGHT: f32 = 520.0;
-const STATUS: f32 = 36.0;
 
 impl Model {
-    pub(crate) fn table_pending(&self) -> bool {
-        self.table_len() == 0
-            && (self.process_status == WAITING
-                || (self.focus == Some(Focus::Network)
-                    && self.network_source == statline_core::model::NetworkSource::Measuring))
+    /// Sizing and painting must agree even between the first sample and
+    /// bursts of traffic. The dashboard can show more rows as it grows.
+    pub(crate) fn table_rows(&self, limit: usize, compact: bool) -> usize {
+        if self.focus == Some(Focus::Network) {
+            return if compact {
+                limit.min(NETWORK_ROWS)
+            } else {
+                limit
+            };
+        }
+        if compact && self.processes.is_empty() && self.process_status == WAITING {
+            return limit;
+        }
+        self.processes.len().min(limit).max(1)
     }
+
     pub(crate) fn table_len(&self) -> usize {
         if self.focus == Some(Focus::Network) {
             self.network_apps.len()
@@ -935,12 +959,6 @@ impl Model {
     pub(crate) fn primary(&self) -> Option<&Row> {
         let focus = self.focus?;
         self.rows.iter().find(|row| row.label == focus.label())
-    }
-
-    pub(crate) fn secondary(&self) -> impl Iterator<Item = &Row> {
-        self.rows
-            .iter()
-            .filter(|row| self.focus.is_some_and(|focus| focus.label() != row.label))
     }
 
     fn core_height(&self) -> f32 {
@@ -971,17 +989,8 @@ impl Model {
     }
 
     fn process_limit(&self) -> usize {
-        let room =
-            MAX_HEIGHT - TOP - self.content_height() - PAD - self.status_height() - 10.0 - 37.0;
+        let room = MAX_HEIGHT - TOP - self.content_height() - PAD - 10.0 - 37.0;
         ((room / 23.0).floor() as usize).clamp(1, PROCESS_ROWS)
-    }
-
-    fn status_height(&self) -> f32 {
-        if self.secondary().next().is_some() {
-            STATUS
-        } else {
-            0.0
-        }
     }
 }
 
@@ -999,18 +1008,12 @@ pub fn dashboard_hit(x: f32, y: f32, scale: f32) -> bool {
 
 pub fn height(model: &Model, scale: f32) -> f32 {
     let table = if model.has_process_table() {
-        // Reserve the table while the first process query is pending.
-        let limit = model.process_limit();
-        let n = if model.table_pending() {
-            limit
-        } else {
-            model.table_len().clamp(1, limit)
-        };
+        let n = model.table_rows(model.process_limit(), true);
         10.0 + 37.0 + 23.0 * n as f32
     } else {
         0.0
     };
-    (TOP + model.content_height() + table + model.status_height() + PAD) * scale
+    (TOP + model.content_height() + table + PAD) * scale
 }
 
 pub(crate) fn unavailable(focus: Option<Focus>) -> &'static str {
@@ -1192,18 +1195,6 @@ pub fn render(
             (PAD, TOP + model.content_height() + 10.0, WIDTH - PAD * 2.0),
             model.process_limit(),
             true,
-        );
-    }
-    let status_y = h - STATUS + 2.0;
-    for (i, row) in model.secondary().enumerate() {
-        let label = format!("{}   {}", row.label, row.value);
-        ui.label(
-            &label,
-            (18.0 + 164.0 * i as f32, status_y, 160.0),
-            12.0,
-            true,
-            if i == 0 { Align::Left } else { Align::Right },
-            p.text_muted,
         );
     }
     surface.end();
@@ -1459,14 +1450,17 @@ mod tests {
             let model = model_focused(&snapshot, &History::default(), focus, UnitSystem::Binary);
             assert!(!model.has_battery);
             assert!(model.rows.iter().all(|row| row.label != "Battery"));
-            assert!(model.rows.iter().any(|row| row.label == "System"));
+            assert_eq!(
+                model.rows.iter().any(|row| row.label == "System"),
+                focus != Some(Focus::Cpu)
+            );
         }
         snapshot.battery = Some(BatterySample::default());
         assert!(model(&snapshot, &History::default()).has_battery);
     }
 
     #[test]
-    fn focused_cpu_shows_only_cpu_plus_system_and_battery() {
+    fn focused_cpu_keeps_the_battery_navigation_without_repeating_status() {
         let mut snapshot = snapshot();
         snapshot.battery = Some(BatterySample {
             percent: 80.0,
@@ -1495,7 +1489,8 @@ mod tests {
             UnitSystem::Binary,
         );
         let labels: Vec<&str> = model.rows.iter().map(|row| row.label).collect();
-        assert_eq!(labels, vec!["CPU", "Battery", "System"]);
+        assert!(model.has_battery);
+        assert_eq!(labels, vec!["CPU"]);
         assert_eq!(model.cores.len(), 2, "per-core values feed the grid");
         assert_eq!(model.cores[0].percent, 10.0);
         assert_eq!(model.cores[0].mhz, Some(3000));
@@ -1604,7 +1599,8 @@ mod tests {
         };
         let build =
             |s: &Snapshot| model_focused(s, &history, Some(Focus::Network), UnitSystem::Binary);
-        assert_eq!(build(&s).process_status, WAITING);
+        assert_eq!(build(&s).process_status, "Measuring app speeds…");
+        assert_eq!(build(&s).process_heading, "App speeds");
         s.network_apps = Some(Vec::new());
         assert_eq!(build(&s).process_status, "No connected apps");
         s.network_apps = Some(vec![NetworkApp {
@@ -1642,7 +1638,8 @@ mod tests {
                 UnitSystem::Binary,
             )
         };
-        assert!(build(&data).table_pending());
+        let pending = build(&data);
+        assert_eq!(pending.process_status, "Measuring app speeds…");
         data.network_source = NetworkSource::Sockets;
         assert_eq!(build(&data).process_status, "No recent app traffic");
         data.network_apps = Some(vec![NetworkApp {
@@ -1651,7 +1648,7 @@ mod tests {
             rates: Some((2048.0, 0.0)),
         }]);
         let view = build(&data);
-        assert!(!view.table_pending());
+        assert_eq!(height(&view, 1.25), height(&pending, 1.25));
         assert_eq!(view.process_heading, "App speeds");
         let rates = view.network_apps[0].rates.as_ref().unwrap();
         assert_eq!(
@@ -1661,6 +1658,93 @@ mod tests {
                 format_rate_short(0.0, UnitSystem::Binary)
             )
         );
+    }
+
+    #[test]
+    fn opt_in_wireless_details_fill_the_reserved_row_without_moving_apps() {
+        use statline_core::model::{AdapterSample, NetworkSample, WifiSample};
+        let mut network = NetworkSample {
+            adapters: vec![AdapterSample::default()],
+            ..Default::default()
+        };
+        let build = |network: &NetworkSample| {
+            let s = Snapshot {
+                network: Some(network.clone()),
+                ..Default::default()
+            };
+            model_focused(
+                &s,
+                &History::default(),
+                Some(Focus::Network),
+                UnitSystem::Binary,
+            )
+        };
+        network.wifi_details_enabled = true;
+        let wired = build(&network);
+        network.adapters[0].wireless = true;
+        let pending = build(&network);
+        assert_eq!(pending.detail_rows[1].value, "—");
+        network.wifi = Some(WifiSample {
+            ssid: "Home".into(),
+            signal_percent: 70,
+        });
+        let ready = build(&network);
+        assert_eq!(ready.detail_rows[1].value, "Home · 70% signal");
+        assert_eq!(height(&pending, 1.25), height(&ready, 1.25));
+        network.wifi_details_enabled = false;
+        assert_eq!(build(&network).detail_rows, wired.detail_rows);
+        assert!(height(&wired, 1.25) < height(&ready, 1.25));
+    }
+
+    #[test]
+    fn network_table_does_not_resize_as_apps_come_and_go() {
+        use statline_core::model::NetworkSource;
+        let mut view = Model {
+            focus: Some(Focus::Network),
+            detail_rows: vec![DetailRow::default(); 8],
+            ..Default::default()
+        };
+        let expected = height(&view, 1.0);
+        assert!(expected <= MAX_HEIGHT);
+        for source in [
+            NetworkSource::Measuring,
+            NetworkSource::Sockets,
+            NetworkSource::Connections,
+        ] {
+            view.network_source = source;
+            for n in [0, 1, 3, 12, 4, 2, 0] {
+                view.network_apps.resize_with(n, NetworkRow::default);
+                assert_eq!(view.table_rows(view.process_limit(), true), 3);
+                assert_eq!(view.table_rows(8, false), 8);
+                assert_eq!(height(&view, 1.0), expected);
+            }
+        }
+    }
+
+    #[test]
+    fn battery_and_system_stay_on_the_overview_and_their_own_pages() {
+        let mut s = snapshot();
+        s.battery = Some(BatterySample::default());
+        s.system = Some(Default::default());
+        for focus in [
+            None,
+            Some(Focus::Cpu),
+            Some(Focus::Memory),
+            Some(Focus::Gpu),
+            Some(Focus::Disk),
+            Some(Focus::Network),
+            Some(Focus::Battery),
+            Some(Focus::System),
+        ] {
+            let view = model_focused(&s, &History::default(), focus, UnitSystem::Binary);
+            assert!(view.has_battery);
+            for page in [Focus::Battery, Focus::System] {
+                assert_eq!(
+                    view.rows.iter().filter(|r| r.label == page.label()).count(),
+                    usize::from(focus.is_none() || focus == Some(page))
+                );
+            }
+        }
     }
 
     #[test]
@@ -1747,16 +1831,11 @@ mod tests {
             ..Default::default()
         });
 
-        let celsius = model_focused(
-            &snapshot,
-            &History::default(),
-            Some(Focus::System),
-            UnitSystem::Binary,
-        );
+        let celsius = model_focused(&snapshot, &History::default(), None, UnitSystem::Binary);
         let fahrenheit = model_with_units(
             &snapshot,
             &History::default(),
-            Some(Focus::System),
+            None,
             UnitSystem::Binary,
             TemperatureUnit::Fahrenheit,
         );

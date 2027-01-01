@@ -5,9 +5,15 @@
 
 ## Where it stands
 
-The 0.4.0 portable build passed 254 automated tests and the dependency
-checks. Local ZIP and unsigned MSIX packaging passed. The installed
-update preserved settings and startup. See [M9](status/M9-release.md).
+The 0.4.1 taskbar centers both Network readings. The Network flyout
+reserves three app rows. The dashboard shows as many as fit, up to 12.
+Battery and System readings appear on the overview and their own pages.
+See [M3](status/M3-strip.md), [M5](status/M5-flyout.md) and
+[M6](status/M6-dashboard.md).
+
+The 0.4.1 build passed 259 automated tests, dependency checks, ZIP and
+unsigned MSIX packaging. Updating the installed app preserved its settings,
+startup and running totals. See [M9](status/M9-release.md).
 
 Every flyout now links to the matching dashboard page without increasing
 its dimensions. Client areas restore the arrow after leaving resize edges.
@@ -17,7 +23,7 @@ Disk and Network totals include the start date and
 persist locally across runs. See [M1](status/M1-metrics.md),
 [M5](status/M5-flyout.md) and [M6](status/M6-dashboard.md).
 
-The strip now reuses up to 16 DirectWrite layouts. All 20 strip snapshots
+The strip reuses up to 16 DirectWrite layouts. In 0.4.0 all 20 strip snapshots
 matched the reference. At 125% scaling the median CPU cost per redraw fell
 from 750 µs to 531 µs in paired release measurements.
 

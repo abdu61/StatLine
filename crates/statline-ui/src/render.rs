@@ -25,7 +25,7 @@ fn value_style(scale: f32) -> TextStyle {
 }
 
 fn stacked_style(scale: f32) -> TextStyle {
-    TextStyle::new(9.5 * scale, true, Align::Left)
+    TextStyle::new(9.5 * scale, true, Align::Center)
 }
 
 fn segment_widths(
@@ -174,6 +174,7 @@ pub fn render(
     let meter_height = (2.5 * scale).round().max(1.0);
     let label = label_style(scale);
     let value = value_style(scale);
+    let label_top = ((height - if short { 26.0 } else { 31.0 } * scale) / 2.0).max(0.0);
     let mut rects = Vec::with_capacity(segments.len());
     let mut x = 0.0;
     let mut target_left = 0.0;
@@ -193,13 +194,15 @@ pub fn render(
             } * scale;
             let left = x + padding;
             let content = segment_width - padding * 2.0;
-            let line_height = (height / 2.0).min(15.0 * scale);
+            // Use the same top inset as the headings. Center each reading in
+            // the fixed slot, even when one is "0 B/s" and the other is in MiB/s.
+            let line_height = 13.0 * scale;
             let ink = if highlight {
                 palette.accent
             } else {
                 palette.text_primary
             };
-            let top = height / 2.0 - line_height;
+            let top = (label_top - 0.5 * scale).max(0.0);
             let _ = text.draw_strip(
                 surface,
                 &segment.value,
@@ -210,14 +213,13 @@ pub fn render(
             let _ = text.draw_strip(
                 surface,
                 extra,
-                (left, height / 2.0, content, line_height),
+                (left, top + line_height, content, line_height),
                 style,
                 ink,
             );
         } else {
             // Centre the two text baselines as a unit. A shorter taskbar
             // drops the decorative meter before squeezing either text line.
-            let label_top = ((height - if short { 26.0 } else { 31.0 } * scale) / 2.0).max(0.0);
             let value_top = label_top + 10.0 * scale;
             let meter_top = (height - meter_height - 1.5 * scale).round();
 
@@ -427,6 +429,49 @@ mod tests {
                 }
                 assert!(hit_test(&drawn.segments, drawn.width).is_none());
             }
+        }
+    }
+
+    #[test]
+    fn short_network_readings_are_centered_in_the_full_slot() {
+        let mut renderer = statline_render::Renderer::new().expect("Direct2D");
+        let palette = Palette::dark(statline_render::Color::rgb(0, 88, 180));
+        for (scale, compact) in [(1.0, false), (1.25, false), (1.5, true), (2.0, false)] {
+            let mut slots = crate::strip::segments(&statline_core::Snapshot {
+                network: Some(Default::default()),
+                ..Default::default()
+            });
+            slots.retain(|s| s.extra.is_some());
+            let size = fit(&mut renderer.text, &mut slots, scale, 600, compact);
+            let height = (if compact { 26.0 } else { 40.0 } * scale).round();
+            let width = size.width as usize;
+            let mut surface = renderer
+                .surface(width as u32, height as u32)
+                .expect("surface");
+            render(
+                &mut surface,
+                &mut renderer.text,
+                &palette,
+                &Frame {
+                    segments: &slots,
+                    widths: &size.widths,
+                    scale,
+                    height,
+                    hovered: None,
+                },
+            );
+            let pixels = surface.pixels_rgba();
+            let has_ink = |x: usize| {
+                pixels
+                    .chunks_exact(width * 4)
+                    .any(|line| line[x * 4 + 3] > 24)
+            };
+            let left = (0..width).position(has_ink).expect("left ink");
+            let right = (0..width).rev().position(has_ink).expect("right ink");
+            assert!(
+                left.abs_diff(right) <= 3,
+                "insets {left} and {right} at {scale}x"
+            );
         }
     }
 

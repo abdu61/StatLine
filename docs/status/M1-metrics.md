@@ -4,6 +4,10 @@
 
 ## 2027-01-01
 
+The 0.4.1 snapshot includes the existing Wi-Fi details setting. The
+display can reserve an SSID row before opening the detail provider.
+No new WLAN queries or settings are needed.
+
 Added persistent counters with restart, rollback, overflow and corruption
 tests. The sampler shares one system-counter query and reuses disk buffers.
 The two detail windows request a union of providers. Network-only sampling

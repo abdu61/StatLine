@@ -521,7 +521,7 @@ fn module(ui: &mut Panel<'_>, model: &Model, w: f32, height: f32) {
             68.0
         };
         let reserve = if model.has_process_table() {
-            250.0
+            172.0
         } else {
             100.0
         };
@@ -541,44 +541,6 @@ fn module(ui: &mut Panel<'_>, model: &Model, w: f32, height: f32) {
             limit,
         );
         y += h + GAP;
-    }
-    // Use the extra space for connected apps, especially on short windows.
-    let count = if model.focus == Some(Focus::Network) {
-        0
-    } else {
-        model.secondary().count()
-    };
-    if count > 0 {
-        let width = (w + GAP) / count as f32 - GAP;
-        for (i, row) in model.secondary().enumerate() {
-            let x = CONTENT + i as f32 * (width + GAP);
-            ui.card((x, y, width, 68.0));
-            ui.label(
-                row.label,
-                (x + 16.0, y + 11.0, width - 142.0),
-                13.0,
-                true,
-                Align::Left,
-                p.text_primary,
-            );
-            ui.label(
-                &row.value,
-                (x + width - 124.0, y + 6.0, 108.0),
-                19.0,
-                true,
-                Align::Right,
-                p.text_primary,
-            );
-            ui.label(
-                &row.detail,
-                (x + 16.0, y + 38.0, width - 32.0),
-                12.0,
-                false,
-                Align::Left,
-                p.text_muted,
-            );
-        }
-        y += 68.0 + GAP;
     }
     if model.has_process_table() {
         table(ui, model, y, w, height);

@@ -4,6 +4,12 @@
 
 ## 2027-01-01
 
+In 0.4.1 Battery and System readings stay on the overview and their
+dedicated pages. Focused pages can use the recovered space for details
+and processes. The Network table fills a stable number of rows based
+on window height, up to 12. Verified CPU, Network, Battery, System and
+the battery-free overview in rendered snapshots.
+
 Network has separate download and upload graphs with a shared peak and up
 to 60 samples. The app speed table gets the space below the detail rows.
 Reviewed dark 100% and light 125% snapshots. Disk shows the tracking date

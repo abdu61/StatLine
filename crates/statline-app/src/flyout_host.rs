@@ -123,8 +123,20 @@ impl Flyout {
         self.focus
     }
 
-    pub fn set_anchor(&mut self, anchor: RECT) {
-        self.dirty |= self.anchor != anchor;
+    pub fn follow_anchor(&mut self, anchor: RECT) {
+        // A temporary notification icon can shift the strip while the user
+        // is aiming for Dashboard. Keep the original anchor while the
+        // same-sized target still overlaps it on the same taskbar row.
+        let previous = self.anchor;
+        if anchor.top == previous.top
+            && anchor.bottom == previous.bottom
+            && anchor.right - anchor.left == previous.right - previous.left
+            && anchor.left < previous.right
+            && previous.left < anchor.right
+        {
+            return;
+        }
+        self.dirty = true;
         self.anchor = anchor;
     }
 
@@ -137,7 +149,8 @@ impl Flyout {
         focus: Option<flyout::Focus>,
     ) {
         self.focus = focus;
-        self.set_anchor(anchor);
+        // An explicit click always uses the current position of the target.
+        self.anchor = anchor;
         self.record(snapshot);
         self.paint(renderer, snapshot);
     }
@@ -332,6 +345,34 @@ extern "system" fn flyout_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPA
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn small_tray_shifts_do_not_move_an_open_panel_or_accumulate_drift() {
+        let mut panel = Flyout::new(Palette::dark(statline_render::Color::rgb(0, 88, 180)), 1.25);
+        let target = |x| RECT {
+            left: x,
+            right: x + 78,
+            top: 1025,
+            bottom: 1075,
+        };
+        panel.follow_anchor(target(1356));
+        panel.dirty = false;
+        for x in [1316, 1356, 1396, 1316] {
+            panel.follow_anchor(target(x));
+            assert_eq!(panel.anchor, target(1356));
+            assert!(!panel.dirty);
+        }
+        panel.follow_anchor(target(1276));
+        assert_eq!(panel.anchor, target(1276));
+        assert!(panel.dirty);
+        let upper_bar = RECT {
+            top: 5,
+            bottom: 55,
+            ..target(1276)
+        };
+        panel.follow_anchor(upper_bar);
+        assert_eq!(panel.anchor, upper_bar);
+    }
 
     #[test]
     fn aligns_to_left_hand_monitor_and_stays_clear_of_its_taskbar() {

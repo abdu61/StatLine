@@ -4,6 +4,15 @@
 
 ## 2027-01-01
 
+In 0.4.1 the Network flyout keeps three app slots while loading, idle,
+active or using the connection fallback. A wireless adapter with Wi-Fi
+details enabled reserves the SSID line from the first frame. Small tray
+changes no longer move the panel while the original target still overlaps.
+Focused flyouts omit the Battery and System footer.
+In 35 live checks at 125% the 450 × 475 Network panel held its position
+while a tray change moved the strip by 40 pixels. Switching to CPU still
+followed the new selection.
+
 Verified the Network and Disk flyouts at 125% with real taskbar clicks.
 Both show persistent totals and a start date. Network preserves session
 traffic and ranks apps by download plus upload. Synthetic snapshots cover
@@ -27,7 +36,7 @@ One glance gives the whole picture, without opening a window.
 - [x] Layered popup with 16 DIP alpha corners and an outline anchored above the clicked segment
 - [x] Switch directly between segments, close on the selected segment
 - [x] 360 × up to 520 DIP layout with bounded core meters and ranked process columns
-- [x] A segment click shows only that module, plus System and Battery
+- [x] A segment click shows the selected module and its own details
 - [x] CPU detail: per-core bars, frequency, CPU process table
 - [x] Memory detail: used/total, commit, cache, top memory apps
 - [x] Disk/Network detail: per-volume and per-adapter rows

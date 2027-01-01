@@ -30,17 +30,18 @@ accent colour.
 
 - **Dashboard** — clickable module cards in two columns, then one ranked process
   table. An unpaired card spans the grid. The table fits up to 12 rows.
-- **CPU** — CPU card with a 60 s chart, per-core bars, frequency, then Battery and
-  System cards and the CPU process table.
+- **CPU** — CPU card with a 60 s chart, per-core bars, frequency and the CPU process table.
 - **Memory** — memory card (used/total, commit), cached row, top processes by working
-  set, plus Battery and System.
+  set.
 - **GPU** — utilization, VRAM, and vendor temperature/fan/power when available.
 - **Disk** — live rates, tracking date, aggregate bytes read and written, drive
   identity, per-volume used/total and temperature rows.
 - **Network** — download and upload graphs with a shared scale, tracking date,
   persistent totals, per-adapter rates and session totals. Show app download
   and upload speeds including local traffic. Fall back to connection data.
-- **Battery / System** — hide Battery in the sidebar and cards when no valid reading
+  Reserve app rows by window height, up to 12, independent of the active app count.
+- **Battery / System** — show readings on the overview and their own pages only.
+  Hide Battery in the sidebar and cards when no valid reading
   exists. Reflow the grid and use the same visible order for clicks and shortcuts.
   If the current Battery page disappears, return to the overview. The System page
   adds the Windows edition/build, computer name and process count.
