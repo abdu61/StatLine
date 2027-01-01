@@ -6,6 +6,29 @@ All notable changes to StatLine are recorded here. The format follows
 
 ## [Unreleased]
 
+## [0.4.0] - 2027-01-01
+
+### Network and disk
+
+- Compare download and upload graphs on the Network dashboard. See connected
+  apps and their established TCP connection counts in the dashboard and flyout.
+  Apps also show TCP speeds when Windows supplies complete byte measurements.
+  UDP and QUIC traffic appears in adapter totals only.
+- Disk now shows total bytes read and written. Network shows total bytes
+  downloaded and uploaded alongside the current session. Both show when
+  tracking started. Totals survive app restarts and Windows reboots.
+- StatLine saves totals and counter baselines in
+  `%LOCALAPPDATA%\StatLine\transfers-v1.json`. It stores no app or connection
+  history. Earlier usage and gaps across counter resets cannot be recovered.
+
+### Efficiency
+
+- Reuse taskbar text layouts, disk counter buffers and system readings.
+- Skip GPU sensor calls in the background when Windows already supplies
+  utilization for every detected adapter. Keep the fallback for missing readings.
+- Query connected apps only while Network is visible. Skip process scans on
+  pages without an app list and avoid repeated drive probes on quick tab switches.
+
 ## [0.3.0] - 2026-12-26
 
 ### Taskbar and Settings

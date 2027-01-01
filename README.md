@@ -49,10 +49,19 @@ then click another to switch the open panel. It runs as a single native executab
   and signal are **off by default**: reading the SSID makes Windows ask for location
   permission, so it is opt-in in Settings and explained there first. A dash keeps an
   unavailable reading in place on the taskbar.
+- **Network** - compare download and upload graphs on the same scale. See
+  which apps have established TCP connections. On PCs where Windows already
+  measures TCP bytes, apps with complete readings also show speeds. Counts
+  include idle connections. UDP and QUIC contribute to adapter totals only.
+- **Running totals** - open Disk for total bytes read and written, or Network
+  for total bytes downloaded and uploaded. **Tracking since** shows the start
+  date. Totals survive restarts. StatLine can recover gaps on the same Windows
+  boot when counters stay valid. It cannot reconstruct earlier history or
+  traffic lost across a reboot or counter reset.
 - **Per-app detail** - independent rankings for CPU, private memory and GPU.
   StatLine groups identical executable names and looks up friendly names locally.
   Task Manager can group apps and services differently. The process query runs
-  only while a flyout or companion window is open.
+  only while a page with an app table is open.
 - **Yours to configure** - theme, seven accent colours, interval, binary or decimal units,
   °C or °F, strip density, module order, Mica backdrop, start with Windows.
 
@@ -67,11 +76,13 @@ then click another to switch the open panel. It runs as a single native executab
 </tr>
 </table>
 
+<img src="docs/images/dashboard-network.jpg" alt="Network graphs, totals and connected apps" width="720">
+
 ## Install
 
 <p>
-  <a href="https://github.com/abdu61/StatLine/releases/latest/download/StatLine-0.3.0-x64.zip">
-    <img src="https://img.shields.io/badge/Download-StatLine%200.3.0%20for%20Windows%2011-2ea043?style=for-the-badge&logo=windows11&logoColor=white" alt="Download StatLine for Windows 11">
+  <a href="https://github.com/abdu61/StatLine/releases/latest/download/StatLine-0.4.0-x64.zip">
+    <img src="https://img.shields.io/badge/Download-StatLine%200.4.0%20for%20Windows%2011-2ea043?style=for-the-badge&logo=windows11&logoColor=white" alt="Download StatLine for Windows 11">
   </a>
 </p>
 
@@ -85,7 +96,7 @@ startup shortcut and saved settings.
 Each release publishes a `.sha256` next to the zip, so you can verify the download:
 
 ```powershell
-Get-FileHash .\StatLine-0.3.0-x64.zip -Algorithm SHA256
+Get-FileHash .\StatLine-0.4.0-x64.zip -Algorithm SHA256
 ```
 
 > **Two things to expect on first run.** The binaries are not code-signed yet, so Windows
@@ -128,7 +139,7 @@ elevated helper.
 | | |
 |---|---|
 | **Reads** | Performance counters, local app descriptions, taskbar control types and bounds, CPU brand and topology, PDH, DXGI, storage and battery IOCTLs, SMBIOS, and read-only registry (theme, CPU name, Windows build) |
-| **Writes** | `%APPDATA%\StatLine` (settings), `%LOCALAPPDATA%\StatLine\logs`, and an optional per-user `Run` value |
+| **Writes** | `%APPDATA%\StatLine` (settings), `%LOCALAPPDATA%\StatLine` (logs and transfer totals), and an optional per-user `Run` value |
 | **Never** | Admin/UAC, network, telemetry, drivers or services, clipboard, keystroke logging, reading screen pixels or documents |
 | **Location** | Only if you turn on Wi-Fi details. Windows gates the network name behind a location permission prompt; with it off (the default) the app never asks and never reads the SSID |
 

@@ -1,10 +1,9 @@
 # Privacy policy
 
-**StatLine 0.3.0 — effective 2026-12-26**
+**StatLine 0.4.0 — effective 2027-01-01**
 
-StatLine is a local system monitor. It does not collect, transmit, sell, or share any
-data. There is no account, no telemetry, no analytics, and no network code in the
-application. It works fully offline.
+StatLine processes readings locally and works offline. It never sends data
+to anyone. There are no accounts, telemetry or analytics.
 
 ## What is processed
 
@@ -21,12 +20,21 @@ It keeps a bounded name cache in memory. It does not save paths or process lists
 its logs or settings. It never
 reads documents, browsing history, clipboard contents, keystrokes, or screen pixels.
 
+While Network is open, StatLine reads the Windows TCP owner tables for IPv4
+and IPv6. It uses addresses and ports briefly to match connections, then
+clears the tables. Only temporary opaque keys and byte counts are needed
+between samples. It never captures packets or saves endpoints or app usage.
+
 ## What is stored
 
 Only on your computer:
 
 - `%APPDATA%\StatLine\settings.json` — your preferences
 - `%APPDATA%\StatLine\window.json` — the companion window position and size
+- `%LOCALAPPDATA%\StatLine\transfers-v1.json` — start date, estimated boot
+  time, total disk and network bytes, last disk counters and numeric adapter
+  IDs with their last byte counts. To reset totals, exit StatLine and delete
+  this file.
 - `%LOCALAPPDATA%\StatLine\logs\statline.log*` — operational logs (rotating)
 - `HKCU\Software\Microsoft\Windows\CurrentVersion\Run\StatLine` — only if you enable
   "Start with Windows"

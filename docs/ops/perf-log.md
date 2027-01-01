@@ -228,3 +228,30 @@ working set exceeded the 30 MB goal. The five-minute sample was below it.
 Both passed the CLI median and memory checks. CPU/tick and p95 remained
 above the engineering targets. The shorter run overlapped packaging.
 These times include scheduling delays and do not isolate individual providers.
+
+## 2027-01-01 · 0.4.0
+
+Same PC at 125% DPI. Each sampler benchmark ran 120 ticks, one second
+apart. Other desktop activity and builds varied between runs. CPU time
+has 15.625 ms resolution. Treat the differences as indicative.
+
+| Sampler | Median wall | p95 wall | Mean CPU/tick | Working set |
+|---|---|---|---|---|
+| Installed 0.3.0 | 1.332 ms | 185.596 ms | 1.432 ms | 15.9 MB |
+| 0.4.0 before skipping redundant GPU sensor calls | 1.133 ms | 21.240 ms | 2.083 ms | 17.8 MB |
+| 0.4.0 final | 1.067 ms | 20.964 ms | 1.172 ms | 16.4 MB |
+
+The release profile (150 iterations) measured disk PDH at 241.6 → 37.9 µs
+and the complete warm sampler at 261.9 → 224.8 µs. The TCP query on this
+machine averaged 296 µs per poll, only on Network. See [M3](../status/M3-strip.md)
+for the separate paired redraw test. The final sampler met the CPU goal.
+The p95 wall time exceeded 3 ms.
+
+| Live strip over three minutes | CPU, one core | Final WS | Private |
+|---|---|---|---|
+| 0.3.0 during development | 0.347% | 19.40 MiB | 19.38 MiB |
+| 0.4.0 after closing both flyouts | 0.356% | 38.07 MiB | 17.62 MiB |
+
+These runs include different Windows working set trimming and UI history.
+The live process exceeded the 0.2% CPU goal. No GPU idle claim was tested.
+The 0.4.0 working set after flyout use also exceeded 30 MB.

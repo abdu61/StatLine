@@ -1,7 +1,7 @@
 # Builds the portable release folder and zip.
-# Usage: powershell -ExecutionPolicy Bypass -File .\scripts\package.ps1 -Version 0.3.0
+# Usage: powershell -ExecutionPolicy Bypass -File .\scripts\package.ps1 -Version 0.4.0
 param(
-    [string]$Version = "0.3.0",
+    [string]$Version = "0.4.0",
     [switch]$SkipBuild
 )
 

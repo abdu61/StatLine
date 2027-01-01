@@ -2,6 +2,14 @@
 
 **Status:** in progress · UI and process review, 2026-12-19
 
+## 2027-01-01
+
+All four counters increased between the one-minute checkpoint, normal
+exit and relaunch. Corrupt files and simulated reboot boundaries are
+covered by automated tests. Sampler mean CPU passed the target. Visible
+strip CPU and post-flyout memory remain over target. See the
+[performance log](../ops/perf-log.md).
+
 ## Goal
 
 Make it feel like a finished Windows component, and fail gracefully everywhere.

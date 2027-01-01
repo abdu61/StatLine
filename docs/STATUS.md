@@ -5,6 +5,10 @@
 
 ## Where it stands
 
+The 0.4.0 portable build passed 248 automated tests and the dependency
+checks. Local ZIP and unsigned MSIX packaging passed. The installed
+update preserved settings and startup. See [M9](status/M9-release.md).
+
 Network shows download and upload trends and the apps with remote TCP
 connections. This PC exposes counts only. Rates require complete Windows
 TCP Data readings. Disk and Network totals include the start date and
@@ -145,7 +149,7 @@ detail sampling on
 2. **Sensors out of reach**: CPU package/per-core temperature and fan RPM need a kernel
    driver; GPU vendor telemetry is implemented (NVML/ADL), so an NVIDIA machine is only
    needed to exercise that path.
-3. **Packaging** for 0.3.0 passed locally for the ZIP and unsigned MSIX.
+3. **Packaging** for 0.4.0 passed locally for the ZIP and unsigned MSIX.
    Physical sign-in, long soak and Store signing checks remain outstanding.
 4. **Polish**: physical multi-monitor testing, per-pixel blur behind the flyout (needs a
    composition swapchain). `--safe-mode` and `--reset-settings` exist as diagnostics.
