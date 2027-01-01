@@ -18,6 +18,7 @@ pub struct Snapshot {
     pub transfers: TransferTotals,
     /// Populated only for a visible Network page. No endpoints leave the provider.
     pub network_apps: Option<Vec<NetworkApp>>,
+    pub network_source: NetworkSource,
     pub battery: Option<BatterySample>,
     pub thermal: Option<ThermalSample>,
     pub system: Option<SystemSample>,
@@ -33,11 +34,21 @@ pub struct TransferTotals {
     pub saved: bool,
 }
 
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum NetworkSource {
+    /// Connection owner table, with optional Windows TCP Data rates.
+    #[default]
+    Connections,
+    Measuring,
+    /// Completed Winsock operations, including traffic between local apps.
+    Sockets,
+}
+
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct NetworkApp {
     pub name: String,
     pub connections: u32,
-    /// Only when Windows reports byte deltas for all measured connections.
+    /// Measured received and sent bytes per second.
     pub rates: Option<(f64, f64)>,
 }
 

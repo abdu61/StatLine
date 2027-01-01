@@ -7,12 +7,14 @@
 use crate::to_wide;
 use std::ffi::OsStr;
 use std::sync::OnceLock;
-use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
+use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, WPARAM};
+use windows::Win32::Graphics::Gdi::ScreenToClient;
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::WindowsAndMessaging::{
-    CreateWindowExW, DefWindowProcW, DispatchMessageW, GetMessageW, MB_ICONINFORMATION, MB_OK, MSG,
-    MessageBoxW, RegisterClassW, RegisterWindowMessageW, TranslateMessage, WINDOW_EX_STYLE,
-    WNDCLASSW, WNDPROC, WS_OVERLAPPED,
+    CreateWindowExW, DefWindowProcW, DispatchMessageW, GetCursorPos, GetMessageW, HCURSOR,
+    IDC_ARROW, IDC_HAND, LoadCursorW, MB_ICONINFORMATION, MB_OK, MSG, MessageBoxW, RegisterClassW,
+    RegisterWindowMessageW, SetCursor, TranslateMessage, WINDOW_EX_STYLE, WNDCLASSW, WNDPROC,
+    WS_OVERLAPPED,
 };
 use windows::core::{PCWSTR, Result, w};
 
@@ -24,6 +26,37 @@ pub struct MessageWindow {
 pub fn shift_pressed() -> bool {
     // SAFETY: VK_SHIFT is a virtual key code and no memory is borrowed.
     unsafe { windows::Win32::UI::Input::KeyboardAndMouse::GetKeyState(0x10) < 0 }
+}
+
+/// DefWindowProc restores the class cursor on entry into the client area.
+/// Without one, a resize cursor can remain active after leaving the border.
+pub(crate) fn arrow_cursor() -> HCURSOR {
+    // SAFETY: IDC_ARROW is a predefined resource. Windows owns the shared cursor.
+    unsafe { LoadCursorW(None, IDC_ARROW) }.unwrap_or_default()
+}
+
+/// During WM_SETCURSOR, return true only when the hand cursor was selected.
+pub fn set_hand_cursor() -> bool {
+    // SAFETY: IDC_HAND is a predefined resource and the system owns its handle.
+    let Ok(hand) = (unsafe { LoadCursorW(None, IDC_HAND) }) else {
+        return false;
+    };
+    // SAFETY: the system cursor is valid for the UI thread and remains shared.
+    unsafe { SetCursor(Some(hand)) };
+    true
+}
+
+/// WM_SETCURSOR contains a hit-test code rather than client coordinates.
+pub fn client_cursor_position(hwnd: HWND) -> Option<(f32, f32)> {
+    let mut point = POINT::default();
+    // SAFETY: point is writable for both synchronous calls. An invalid HWND
+    // makes ScreenToClient fail, so its output is used only on success.
+    unsafe {
+        GetCursorPos(&mut point).ok()?;
+        ScreenToClient(hwnd, &mut point)
+            .as_bool()
+            .then_some((point.x as f32, point.y as f32))
+    }
 }
 
 pub fn post_menu_command(hwnd: HWND, command: WPARAM) -> Result<()> {
@@ -283,6 +316,7 @@ pub fn create_frame_window<T: FrameHandler>(
     // and allocating a new one on every attempted registration would leak it.
     let class = WNDCLASSW {
         lpfnWndProc: Some(frame_proc::<T>),
+        hCursor: arrow_cursor(),
         hInstance: instance.into(),
         lpszClassName: PCWSTR(class_wide.as_ptr()),
         hIcon: crate::tray::app_icon().unwrap_or_default(),
@@ -343,6 +377,11 @@ pub fn invalidate(hwnd: HWND) {
     unsafe {
         let _ = InvalidateRect(Some(hwnd), None, false);
     }
+}
+
+pub fn minimized(hwnd: HWND) -> bool {
+    // SAFETY: IsIconic is a read-only query on the frame's window handle.
+    unsafe { IsIconic(hwnd).as_bool() }
 }
 
 /// Only persist the normal frame, never an iconic or maximized rectangle.
@@ -503,6 +542,56 @@ pub fn apply_frame_style(hwnd: HWND, dark: bool, mica: bool) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn frame_restores_arrow_when_pointer_leaves_resize_border() {
+        use windows::Win32::UI::WindowsAndMessaging::{
+            GetCursor, HTBOTTOM, HTCLIENT, IDC_SIZENS, SendMessageW, WM_MOUSEMOVE, WM_SETCURSOR,
+        };
+
+        struct Frame;
+        impl FrameHandler for Frame {
+            const MIN_SIZE: (i32, i32) = (100, 100);
+            fn on_event(_: HWND, _: FrameEvent) {}
+        }
+
+        let hwnd = create_frame_window::<Frame>(
+            "StatLineCursorTestFrame",
+            "",
+            FrameOptions {
+                width: 300,
+                height: 200,
+                dpi: 96,
+                bounds: None,
+            },
+        )
+        .expect("hidden test frame");
+
+        let hit = |region| {
+            let data = LPARAM(((WM_MOUSEMOVE << 16) | region) as isize);
+            // SAFETY: this sends the documented scalar cursor parameters to
+            // our own hidden frame synchronously on its creating thread.
+            unsafe {
+                SendMessageW(
+                    hwnd,
+                    WM_SETCURSOR,
+                    Some(WPARAM(hwnd.0 as usize)),
+                    Some(data),
+                );
+                GetCursor()
+            }
+        };
+        // SAFETY: both handles are shared Windows cursors on this thread.
+        let (original, resize) = unsafe { (GetCursor(), LoadCursorW(None, IDC_SIZENS).unwrap()) };
+        let border = hit(HTBOTTOM);
+        let client = hit(HTCLIENT);
+        // SAFETY: restore the cursor saved above on this same UI thread.
+        unsafe { SetCursor(Some(original)) };
+        crate::destroy_window(hwnd);
+        assert_eq!(border, resize);
+        assert_eq!(client, arrow_cursor());
+        assert_ne!(client, border);
+    }
 
     #[test]
     fn keeps_title_bar_inside_work_area_on_a_left_hand_monitor() {

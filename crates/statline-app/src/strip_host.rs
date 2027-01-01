@@ -12,6 +12,7 @@ use statline_core::units::{TemperatureUnit, UnitSystem};
 use statline_metrics::DetailNeeds;
 use statline_metrics::thread::SamplerThread;
 use statline_render::{Color, Palette, Renderer, Surface};
+use statline_ui::dashboard::Page;
 use statline_ui::{flyout, render, strip};
 use statline_win::menus::MenuState;
 use statline_win::window;
@@ -169,6 +170,14 @@ impl Host {
         }
     }
 
+    fn show_dashboard_page(&mut self, page: Page) {
+        self.flyout.close();
+        let snapshot = self.sampler.snapshot();
+        self.dashboard
+            .show(page, &mut self.renderer, &snapshot, self.flyout.history());
+        self.sync_details();
+    }
+
     fn sync_details(&mut self) {
         use flyout::Focus;
         let mut needs = DetailNeeds::default();
@@ -183,8 +192,7 @@ impl Host {
         if self.flyout.is_open() {
             include(self.flyout.focus());
         }
-        if self.dashboard.is_open() && self.dashboard.page() != statline_ui::dashboard::Page::About
-        {
+        if self.dashboard.is_visible() && self.dashboard.page() != Page::About {
             include(self.dashboard.page().focus());
         }
         if self.details != needs {
@@ -201,8 +209,10 @@ impl Host {
             return;
         }
         self.flyout.record(&snapshot);
-        self.dashboard
-            .refresh(&mut self.renderer, &snapshot, self.flyout.history());
+        if self.dashboard.is_visible() {
+            self.dashboard
+                .refresh(&mut self.renderer, &snapshot, self.flyout.history());
+        }
         let mut segments =
             strip::live_segments(&snapshot, self.units, self.modules, Some(&self.order));
         self.update_tray_tooltip(&segments);
@@ -624,18 +634,29 @@ pub fn toggle_paused() -> Option<bool> {
 
 /// Open or raise the companion, including when it is minimized.
 pub fn show_dashboard() {
+    with_host(|host| host.show_dashboard_page(Page::Dashboard));
+}
+
+fn page_for_focus(focus: Option<flyout::Focus>) -> Page {
+    Page::ALL
+        .into_iter()
+        .find(|page| page.focus() == focus)
+        .unwrap_or_default()
+}
+
+/// Open the larger view of the same metric, including when restoring an
+/// existing companion. Menu and tray launches still go to the overview.
+pub fn show_flyout_dashboard() {
     with_host(|host| {
-        host.flyout.close();
-        let snapshot = host.sampler.snapshot();
-        host.dashboard
-            .show(&mut host.renderer, &snapshot, host.flyout.history());
-        host.sync_details();
+        if host.flyout.is_open() {
+            host.show_dashboard_page(page_for_focus(host.flyout.focus()));
+        }
     });
 }
 
 /// Switch the companion page (or open Settings) from its left nav.
 pub fn select_dashboard_item(index: usize) {
-    use statline_ui::dashboard::{Page, SETTINGS_ITEM};
+    use statline_ui::dashboard::SETTINGS_ITEM;
 
     if index == SETTINGS_ITEM {
         crate::settings_host::toggle();
@@ -995,6 +1016,13 @@ pub fn palette(dark: bool, accent: Accent) -> Palette {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn every_flyout_opens_its_matching_dashboard_page() {
+        for page in Page::ALL {
+            assert_eq!(page_for_focus(page.focus()), page);
+        }
+    }
 
     #[test]
     fn height_keeps_both_lines_inside_small_and_scaled_bars() {

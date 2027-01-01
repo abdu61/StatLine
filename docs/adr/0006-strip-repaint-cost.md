@@ -131,3 +131,9 @@ in the background only when all adapters have real load readings. The next
 run measured 1.172 ms. The two runs were under different system loads.
 Keep a bounded text layout cache and use pixel comparisons to check rendering.
 The [performance log](../ops/perf-log.md) separates sampling from the live app.
+
+Network uses a single temporary ETW worker where permitted, with ten
+event IDs, up to 16 buffers of 64 KiB and bounded PID maps. A six-second
+live run saw 3–4 active apps per interval. Closing the worker and logger
+took 2.59 ms. The sampler releases them outside the control lock. Only
+use the owner-table poll as a fallback. No tracing runs on the strip alone.

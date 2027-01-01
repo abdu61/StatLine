@@ -140,8 +140,8 @@ impl Dashboard {
         self.page
     }
 
-    pub fn is_open(&self) -> bool {
-        with_companion(|_| ()).is_some()
+    pub fn is_visible(&self) -> bool {
+        with_companion(|view| !window::minimized(view.canvas.hwnd)).unwrap_or(false)
     }
 
     pub fn set_palette(&mut self, palette: Palette) {
@@ -171,11 +171,15 @@ impl Dashboard {
 
     pub fn show(
         &mut self,
+        page: Page,
         renderer: &mut Renderer,
         snapshot: &Snapshot,
         history: &flyout::History,
     ) {
-        self.page = Page::Dashboard;
+        self.page = dashboard::Navigation {
+            has_battery: snapshot.battery.is_some(),
+        }
+        .resolve(page);
         if let Some(hwnd) = with_companion(|window| window.canvas.hwnd) {
             self.refresh(renderer, snapshot, history);
             // Win32 can synchronously send a paint event during restoration.

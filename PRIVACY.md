@@ -20,10 +20,15 @@ It keeps a bounded name cache in memory. It does not save paths or process lists
 its logs or settings. It never
 reads documents, browsing history, clipboard contents, keystrokes, or screen pixels.
 
-While Network is open, StatLine reads the Windows TCP owner tables for IPv4
-and IPv6. It uses addresses and ports briefly to match connections, then
-clears the tables. Only temporary opaque keys and byte counts are needed
-between samples. It never captures packets or saves endpoints or app usage.
+While Network is visible, StatLine can start an in-memory Windows event
+trace for socket sends and receives. It matches process IDs to completed
+byte counts, including local transfers. It does not inspect packet contents
+or save events. The trace stops when Network closes or sampling pauses.
+The diagnostic `--probe` command also checks these readings.
+
+If Windows restricts tracing, StatLine can read the IPv4 and IPv6 TCP owner
+tables. It uses addresses and ports briefly to match connections, then
+clears the tables. It never saves endpoints or per-app usage.
 
 ## What is stored
 

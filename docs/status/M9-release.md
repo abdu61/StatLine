@@ -30,10 +30,11 @@ Something a stranger can install, trust, and uninstall cleanly.
 
 ## 0.4.0 verification on 2027-01-01
 
-- Rust 1.101.0 passed fmt, Clippy, 248 automated tests, release build,
-  snapshots and dependency checks. Six manual tests were excluded.
-- Local portable ZIP 502,137 bytes, GUI executable 976,384 bytes
-  (PE subsystem 2) and unsigned MSIX 516,862 bytes. Verified the ZIP
+- Rust 1.101.0 passed fmt, Clippy, 254 automated tests, release build,
+  snapshots and dependency checks. Seven manual tests were excluded.
+  The separate live socket trace check passed.
+- Local portable ZIP 509,967 bytes, GUI executable 991,744 bytes
+  (PE subsystem 2) and unsigned MSIX 523,053 bytes. Verified the ZIP
   checksum, unpacked it and ran the probe. CI packages its own ZIP.
 - Backed up and updated the installed 0.3.0. Verified both profile hashes,
   startup entry, live strip and both transfer flyouts. The process can

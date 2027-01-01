@@ -73,6 +73,7 @@ pub fn create_strip_window(
 
     let class = WNDCLASSW {
         lpfnWndProc: wndproc,
+        hCursor: crate::window::arrow_cursor(),
         hInstance: instance.into(),
         lpszClassName: PCWSTR(class_wide.as_ptr()),
         ..Default::default()
@@ -281,6 +282,7 @@ pub fn create_popup_window(
 
     let class = WNDCLASSW {
         lpfnWndProc: wndproc,
+        hCursor: crate::window::arrow_cursor(),
         hInstance: instance.into(),
         lpszClassName: PCWSTR(class_wide.as_ptr()),
         ..Default::default()

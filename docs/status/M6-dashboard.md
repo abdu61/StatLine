@@ -5,9 +5,13 @@
 ## 2027-01-01
 
 Network has separate download and upload graphs with a shared peak and up
-to 60 samples. The connection table gets the space below the detail rows.
+to 60 samples. The app speed table gets the space below the detail rows.
 Reviewed dark 100% and light 125% snapshots. Disk shows the tracking date
 and aggregate transfer totals above the drive list.
+The flyout opens the corresponding page, including from a minimized
+companion. An automated test verified the resize cursor on the bottom
+border and the standard arrow on client re-entry. Minimizing the only
+Network surface stopped its real-time session in the live test.
 
 ## 2026-12-26 · PCs without a battery
 

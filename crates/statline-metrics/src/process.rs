@@ -1,11 +1,12 @@
 //! Per-executable process summaries. Rank the complete table independently
 //! for each resource before resolving display names for the visible candidates.
 
-use statline_core::model::{NetworkApp, ProcessEntry, ProcessSample};
+use statline_core::model::{NetworkApp, NetworkSource, ProcessEntry, ProcessSample};
 use statline_win::metrics::connections::{ConnectionState, TcpActivity};
 use statline_win::metrics::gpu::{Engine, EngineSamples};
 use statline_win::metrics::process::{self, RawProcess};
 use statline_win::metrics::process_names::ProcessNames;
+use statline_win::metrics::socket_rates::{SocketBytes, SocketTrace};
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
@@ -33,6 +34,16 @@ struct Group {
 }
 
 impl Group {
+    fn include_socket(&mut self, bytes: SocketBytes, seconds: f64, created: u64) {
+        // A PID can be reused between the ETW callback and this process query.
+        if created > bytes.first_event_100ns || seconds <= 0.0 {
+            return;
+        }
+        let (rx, tx) = self.rates.get_or_insert((0.0, 0.0));
+        *rx += bytes.received as f64 / seconds;
+        *tx += bytes.sent as f64 / seconds;
+    }
+
     fn include_tcp(&mut self, tcp: TcpActivity) {
         let rates = tcp.rx_bytes_per_sec.zip(tcp.tx_bytes_per_sec);
         self.rates = if self.connections == 0 {
@@ -108,6 +119,9 @@ pub struct ProcessState {
     last_at: Option<Instant>,
     last: Option<ProcessSample>,
     tcp: ConnectionState,
+    sockets: Option<SocketTrace>,
+    last_socket: Option<Instant>,
+    pub(crate) network_source: NetworkSource,
     network_visible: bool,
     network_only: bool,
     pub(crate) apps: Option<Vec<NetworkApp>>,
@@ -119,6 +133,11 @@ impl ProcessState {
     }
 
     pub(crate) fn request(&mut self, resources: bool, network: bool) {
+        if self.network_visible != network {
+            self.sockets = if network { SocketTrace::open() } else { None };
+            self.last_socket = None;
+            self.network_source = NetworkSource::default();
+        }
         let network_only = network && !resources;
         if !resources && !network {
             self.network_visible = false;
@@ -146,6 +165,8 @@ impl ProcessState {
         self.last = None;
         self.apps = None;
         self.tcp.reset();
+        self.last_socket = None;
+        self.network_source = NetworkSource::default();
     }
 
     pub fn sample(
@@ -213,16 +234,40 @@ impl ProcessState {
             group.row.instances = 0;
         }
         self.current.clear();
-        let tcp = if self.network_visible {
+        let mut traffic = None;
+        self.network_source = NetworkSource::Connections;
+        if let Some(trace) = &mut self.sockets {
+            if let Some(bytes) = trace.drain() {
+                let interval = self
+                    .last_socket
+                    .replace(now)
+                    .and_then(|prev| now.checked_duration_since(prev))
+                    .filter(|dt| !dt.is_zero() && *dt <= MAX_INTERVAL);
+                if let Some(dt) = interval {
+                    self.network_source = NetworkSource::Sockets;
+                    traffic = Some((bytes, dt.as_secs_f64()));
+                } else {
+                    self.network_source = NetworkSource::Measuring;
+                }
+            } else {
+                // Do not represent an interrupted measurement as zero traffic.
+                self.sockets = None;
+                self.last_socket = None;
+            }
+        }
+        let tcp = if self.network_visible && self.sockets.is_none() {
             self.tcp.sample(Instant::now())
         } else {
             None
         };
-        self.apps = tcp.map(|_| Vec::new());
+        self.apps = (tcp.is_some() || self.sockets.is_some()).then(Vec::new);
         let mut key = String::new();
         for entry in &self.raw {
             let connection = tcp.and_then(|map| map.get(&entry.pid));
-            if self.network_only && connection.is_none() {
+            let socket = traffic
+                .as_ref()
+                .and_then(|(map, dt)| map.get(&entry.pid).map(|bytes| (*bytes, *dt)));
+            if self.network_only && connection.is_none() && socket.is_none() {
                 continue;
             }
             let cpu = self
@@ -249,6 +294,9 @@ impl ProcessState {
             if let Some(data) = connection {
                 group.include_tcp(*data);
             }
+            if let Some((bytes, seconds)) = socket {
+                group.include_socket(bytes, seconds, entry.creation_time_100ns);
+            }
         }
         std::mem::swap(&mut self.previous, &mut self.current);
         self.groups.retain(|_, group| group.row.instances != 0);
@@ -262,7 +310,9 @@ fn network_ranking<'a>(
     groups: impl Iterator<Item = &'a Group>,
     names: &mut ProcessNames,
 ) -> Vec<NetworkApp> {
-    let mut active: Vec<_> = groups.filter(|g| g.connections > 0).collect();
+    let mut active: Vec<_> = groups
+        .filter(|g| g.connections > 0 || g.rates.is_some())
+        .collect();
     let rate = |g: &Group| g.rates.map_or(0.0, |(rx, tx)| rx + tx);
     active.sort_unstable_by(|a, b| {
         rate(b)
@@ -335,6 +385,22 @@ fn cpu_percent(delta_ticks: u64, elapsed: Duration, cores: u32) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn app_speeds_group_both_directions_and_skip_reused_process_ids() {
+        let mut app = Group::default();
+        let bytes = SocketBytes {
+            received: 200,
+            sent: 400,
+            first_event_100ns: 100,
+        };
+        app.include_socket(bytes, 2.0, 110);
+        assert!(app.rates.is_none());
+        app.include_socket(bytes, 2.0, 90);
+        app.include_socket(bytes, 2.0, 95);
+        let rows = network_ranking([&app].into_iter(), &mut ProcessNames::default());
+        assert_eq!(rows[0].rates, Some((200.0, 400.0)));
+    }
 
     #[test]
     fn connected_apps_are_grouped_and_partial_rates_are_unknown() {

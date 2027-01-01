@@ -21,7 +21,8 @@ driver or service, or opens a network connection.
 | Disk throughput, per-disk | Disk card | PDH `\PhysicalDisk(*)` |
 | Aggregate disk bytes | Total read and written | Raw values of the two existing PDH byte counters |
 | Active interfaces and byte counters | Network speeds and totals | `GetIfTable2`, `GetIfEntry2` |
-| Established TCP connections and existing byte counters | Connected apps while Network is open | `GetExtendedTcpTable`, `GetPerTcpConnectionEStats`, `GetPerTcp6ConnectionEStats`. No collection settings are changed. |
+| Completed socket I/O | App speeds on Network and during `--probe` | Real-time ETW via `StartTraceW`, `EnableTraceEx2` and `ProcessTrace` for Winsock-AFD send/receive events. In-memory only. No trace file, UAC prompt or permission change. |
+| Established TCP connections and existing byte counters | Connected apps fallback | `GetExtendedTcpTable`, `GetPerTcpConnectionEStats`, `GetPerTcp6ConnectionEStats`. No TCP collection settings are changed. |
 | Thermal zone | System card | PDH `\Thermal Zone Information(*)` |
 | Drive temperature | Disk volume rows | `IOCTL_STORAGE_QUERY_PROPERTY` on the volume/disk |
 | Drive model and bus type | Disk page | `IOCTL_STORAGE_QUERY_PROPERTY` (`StorageDeviceProperty`) on `\\.\PhysicalDriveN`, zero-access handle |

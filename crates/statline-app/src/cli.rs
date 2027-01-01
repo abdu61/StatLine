@@ -302,7 +302,7 @@ pub fn probe(count: u32, interval: Duration) {
 
     if let Some(apps) = last.as_ref().and_then(|s| s.network_apps.as_ref()) {
         console::write_line(&format!(
-            "TCP app rows {} with measured rates for {}",
+            "Network app rows {} with measured rates for {}",
             apps.len(),
             apps.iter().filter(|a| a.rates.is_some()).count()
         ));

@@ -10,16 +10,21 @@ All notable changes to StatLine are recorded here. The format follows
 
 ### Network and disk
 
-- Compare download and upload graphs on the Network dashboard. See connected
-  apps and their established TCP connection counts in the dashboard and flyout.
-  Apps also show TCP speeds when Windows supplies complete byte measurements.
-  UDP and QUIC traffic appears in adapter totals only.
+- Compare the download and upload graphs and see which apps are moving
+  data. Per-app speeds include local transfers. Where Windows limits
+  access, StatLine shows available connection speeds or counts.
 - Disk now shows total bytes read and written. Network shows total bytes
   downloaded and uploaded alongside the current session. Both show when
   tracking started. Totals survive app restarts and Windows reboots.
 - StatLine saves totals and counter baselines in
   `%LOCALAPPDATA%\StatLine\transfers-v1.json`. It stores no app or connection
   history. Earlier usage and gaps across counter resets cannot be recovered.
+
+### Taskbar and dashboard
+
+- Select **Dashboard ↗** in any flyout to open its matching page. Enter
+  and Space also work. The shortcut fits in the existing header.
+- The pointer returns to the normal arrow when leaving a resize border.
 
 ### Efficiency
 

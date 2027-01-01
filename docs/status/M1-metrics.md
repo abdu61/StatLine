@@ -9,6 +9,10 @@ tests. The sampler shares one system-counter query and reuses disk buffers.
 The two detail windows request a union of providers. Network-only sampling
 skips unrelated process groups. Windows returned 15 remote TCP connections
 across six PIDs with no byte counters enabled on the reference machine.
+An in-memory Winsock-AFD trace on the same machine provided app speeds.
+Controlled synchronous and overlapped TCP and UDP transfers validated
+completed lengths and identified duplicate nested TCP send completions.
+Network sampling stops on pause or when no Network surface is visible.
 
 ## 2026-12-26 · Hardware identification
 

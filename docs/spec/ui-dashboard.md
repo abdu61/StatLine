@@ -38,8 +38,8 @@ accent colour.
 - **Disk** — live rates, tracking date, aggregate bytes read and written, drive
   identity, per-volume used/total and temperature rows.
 - **Network** — download and upload graphs with a shared scale, tracking date,
-  persistent totals, per-adapter rates and session totals. Connected apps
-  replace the secondary cards. Show TCP counts and available TCP rates.
+  persistent totals, per-adapter rates and session totals. Show app download
+  and upload speeds including local traffic. Fall back to connection data.
 - **Battery / System** — hide Battery in the sidebar and cards when no valid reading
   exists. Reflow the grid and use the same visible order for clicks and shortcuts.
   If the current Battery page disappears, return to the overview. The System page

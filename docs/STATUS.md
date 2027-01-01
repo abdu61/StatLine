@@ -5,13 +5,15 @@
 
 ## Where it stands
 
-The 0.4.0 portable build passed 248 automated tests and the dependency
+The 0.4.0 portable build passed 254 automated tests and the dependency
 checks. Local ZIP and unsigned MSIX packaging passed. The installed
 update preserved settings and startup. See [M9](status/M9-release.md).
 
-Network shows download and upload trends and the apps with remote TCP
-connections. This PC exposes counts only. Rates require complete Windows
-TCP Data readings. Disk and Network totals include the start date and
+Every flyout now links to the matching dashboard page without increasing
+its dimensions. Client areas restore the arrow after leaving resize edges.
+Network shows download and upload trends and app speeds on this PC.
+Systems without tracing access fall back to available connection data.
+Disk and Network totals include the start date and
 persist locally across runs. See [M1](status/M1-metrics.md),
 [M5](status/M5-flyout.md) and [M6](status/M6-dashboard.md).
 
@@ -113,7 +115,7 @@ detail sampling on
   `IOCTL_STORAGE_PREDICT_FAILURE` need administrator access, so capacity is summed from
   volumes and no health badge is invented.
 - **Network detail**: only real interfaces (NDIS filter miniports are excluded), with
-  per-adapter rates, tracked and session totals, connected apps, negotiated link speed
+  per-adapter rates, tracked and session totals, app speeds, negotiated link speed
   (`MIB_IF_ROW2.TransmitLinkSpeed`, e.g. "Wi-Fi · 866 Mbps") and, on WLAN, the SSID and
   signal quality from `wlanapi` (opt-in and only while Network is open).
 - **System detail**: Windows edition/build (corrected to "Windows 11" from the build

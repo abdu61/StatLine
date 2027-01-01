@@ -87,10 +87,11 @@ impl SamplerThread {
     }
 
     pub fn set_details(&self, needs: DetailNeeds) {
-        let (lock, _) = &*self.control;
+        let (lock, cvar) = &*self.control;
         lock.lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
             .details = needs;
+        cvar.notify_one();
     }
 
     /// Change the cadence. Takes effect after the current tick.
@@ -193,6 +194,16 @@ fn run(
         loop {
             if state.stopping {
                 return;
+            }
+            if sampler.details.network
+                && (state.paused || state.safe_mode || !state.details.network)
+            {
+                // Closing the trace may wait for its worker. Never hold the
+                // UI's control lock during that operation.
+                drop(state);
+                sampler.set_details(DetailNeeds::default());
+                state = lock.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+                continue;
             }
             // Paused means "no work at all until someone wakes us".
             if state.paused {

@@ -13,6 +13,8 @@ use windows::Win32::Foundation::RECT;
 thread_local! {
     static FLYOUT: Cell<Option<HWND>> = const { Cell::new(None) };
     static SURFACE: Cell<Option<Surface>> = const { Cell::new(None) };
+    static PAINTED_SCALE: Cell<f32> = const { Cell::new(1.0) };
+    static DASHBOARD_PRESSED: Cell<bool> = const { Cell::new(false) };
 }
 
 const CLASS: &str = "StatLineFlyoutWindow";
@@ -208,6 +210,7 @@ impl Flyout {
         if surface.present_layered(hwnd, 0, 0) {
             if FLYOUT.get() == Some(hwnd) {
                 SURFACE.set(Some(surface));
+                PAINTED_SCALE.set(scale);
                 self.dirty = false;
             }
         } else {
@@ -274,13 +277,47 @@ fn push_capped(series: &mut Vec<f32>, value: f32) {
     series.push(value);
 }
 
+fn on_dashboard_button(lparam: LPARAM) -> bool {
+    let x = lparam.0 as i16 as f32;
+    let y = (lparam.0 >> 16) as i16 as f32;
+    flyout::dashboard_hit(x, y, PAINTED_SCALE.get())
+}
+
 extern "system" fn flyout_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
-    use windows::Win32::UI::WindowsAndMessaging::{WM_ACTIVATE, WM_CLOSE, WM_DESTROY, WM_KEYDOWN};
+    use windows::Win32::UI::WindowsAndMessaging::{
+        HTCLIENT, WM_ACTIVATE, WM_CANCELMODE, WM_CLOSE, WM_DESTROY, WM_KEYDOWN, WM_LBUTTONDOWN,
+        WM_LBUTTONUP, WM_SETCURSOR,
+    };
+    const WM_MOUSELEAVE: u32 = 0x02A3;
     match msg {
         WM_ACTIVATE if wparam.0 & 0xFFFF == 0 => close_popup(hwnd),
         WM_KEYDOWN if wparam.0 == 0x1B => close_popup(hwnd),
+        // Enter or Space activates the only control on the flyout.
+        WM_KEYDOWN if matches!(wparam.0, 0x0D | 0x20) => {
+            crate::strip_host::show_flyout_dashboard();
+        }
+        WM_SETCURSOR
+            if lparam.0 as u16 == HTCLIENT as u16
+                && window::client_cursor_position(hwnd)
+                    .is_some_and(|(x, y)| flyout::dashboard_hit(x, y, PAINTED_SCALE.get()))
+                && window::set_hand_cursor() =>
+        {
+            return LRESULT(1);
+        }
+        WM_LBUTTONDOWN => {
+            let hit = on_dashboard_button(lparam);
+            DASHBOARD_PRESSED.set(hit);
+            if hit {
+                strip_window::track_leave(hwnd);
+            }
+        }
+        WM_MOUSELEAVE | WM_CANCELMODE => DASHBOARD_PRESSED.set(false),
+        WM_LBUTTONUP if DASHBOARD_PRESSED.take() && on_dashboard_button(lparam) => {
+            crate::strip_host::show_flyout_dashboard();
+        }
         WM_CLOSE => close_popup(hwnd),
         WM_DESTROY => {
+            DASHBOARD_PRESSED.set(false);
             if FLYOUT.get() == Some(hwnd) {
                 FLYOUT.set(None);
                 SURFACE.set(None);

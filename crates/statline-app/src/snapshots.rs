@@ -23,6 +23,7 @@ fn synthetic() -> Snapshot {
             network: Some((62 << 30, 15 << 30)),
             saved: true,
         },
+        network_source: statline_core::model::NetworkSource::Sockets,
         network_apps: Some(vec![
             NetworkApp {
                 name: "Microsoft Edge".into(),
@@ -37,12 +38,12 @@ fn synthetic() -> Snapshot {
             NetworkApp {
                 name: "Visual Studio Code".into(),
                 connections: 3,
-                rates: None,
+                rates: Some((18270.0, 7400.0)),
             },
             NetworkApp {
                 name: "Windows Update".into(),
                 connections: 1,
-                rates: None,
+                rates: Some((4000.0, 260.0)),
             },
         ]),
         cpu: Some(CpuSample {
@@ -697,6 +698,7 @@ pub fn run(dir: &Path) -> Result<(), Box<dyn std::error::Error>> {
                 String::from("Windows Driver Foundation – User-mode Driver Framework Host Process");
         }
         let mut counts = demo.clone();
+        counts.network_source = statline_core::model::NetworkSource::Connections;
         for app in counts.network_apps.iter_mut().flatten() {
             app.rates = None;
         }

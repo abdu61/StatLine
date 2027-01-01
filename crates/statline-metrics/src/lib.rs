@@ -254,6 +254,7 @@ impl Sampler {
             transfers,
             processes,
             network_apps: self.process.apps.clone(),
+            network_source: self.process.network_source,
             battery: self.battery.sample(now, self.details.visible),
             thermal: if self.details.visible {
                 self.thermal

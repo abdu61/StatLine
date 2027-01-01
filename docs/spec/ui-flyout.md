@@ -1,7 +1,8 @@
 # Spec — flyout
 
-A 360 × up-to-520 dip panel that opens above the strip. It is the "one more look"
-surface: no settings, no navigation, everything scannable in one screen.
+A 360 × up-to-520 DIP panel that opens above the strip. The existing header
+includes a 94 × 30 DIP Dashboard shortcut. Click or press Enter or Space
+to open the matching page. Keep the title, header height and outer size.
 
 ```
 ┌──────────────────────────────────────────┐
@@ -53,7 +54,7 @@ Each card is optional and ordered by user preference (same order as the strip).
 | Memory | used/total, commit, cached, 60 s line |
 | GPU | busiest engine, dedicated VRAM, optional temperature, fan and power, per-app GPU leaders |
 | Disk | Live and cumulative read/write, tracking date, capacity and drive temperature |
-| Network | Tracked downloads/uploads, adapter rates, session and connected apps with TCP counts and optional speeds |
+| Network | Tracked downloads/uploads, adapter rates, session and recent app speeds or available connection data |
 | Battery | %, time left, rate, health, temp |
 | System | uptime, processes, threads, handles, ACPI "System" temperature |
 | Processes | up to 5 grouped rows, selected utilization and private working set |

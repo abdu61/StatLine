@@ -36,6 +36,8 @@ then click another to switch the open panel. It runs as a single native executab
   The Dashboard keeps all available pages. Choose **Compact** for a narrower widget.
 - **Flyout** - click a segment for that module alone: per-core clocks, commit and cache,
   VRAM, per-volume capacity, per-adapter rates.
+  Select **Dashboard ↗** or press Enter or Space to open that page in
+  the full window.
 - **Companion window** - click rounded dashboard cards to open detail pages.
   Right-click the strip and choose **Dashboard** to open or restore it. You
   can also click the tray icon or launch StatLine again. On PCs without a battery,
@@ -49,10 +51,11 @@ then click another to switch the open panel. It runs as a single native executab
   and signal are **off by default**: reading the SSID makes Windows ask for location
   permission, so it is opt-in in Settings and explained there first. A dash keeps an
   unavailable reading in place on the taskbar.
-- **Network** - compare download and upload graphs on the same scale. See
-  which apps have established TCP connections. On PCs where Windows already
-  measures TCP bytes, apps with complete readings also show speeds. Counts
-  include idle connections. UDP and QUIC contribute to adapter totals only.
+- **Network** - compare download and upload graphs on the same scale. The
+  app list ranks recent transfers by their combined speed. Windows socket
+  readings include local traffic, so they can differ from adapter speeds.
+  If Windows restricts live readings, StatLine shows available connection
+  speeds or counts. It never prompts for administrator access.
 - **Running totals** - open Disk for total bytes read and written, or Network
   for total bytes downloaded and uploaded. **Tracking since** shows the start
   date. Totals survive restarts. StatLine can recover gaps on the same Windows

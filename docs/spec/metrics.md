@@ -84,9 +84,25 @@ with the interface list and only queried with permission while Network is visibl
 refresh). Strip rates use three significant digits; the segment reserves a fixed width
 for the widest value (`99.9 MiB/s`).
 
-**Connected apps**
+**App speeds**
 
-While Network is visible, join the IPv4 and IPv6
+While Network is visible, try an in-memory Winsock-AFD trace using
+[StartTraceW](https://learn.microsoft.com/en-us/windows/win32/api/evntrace/nf-evntrace-starttracew).
+Use existing permissions only. Filter keyword 4 and event IDs 1003–1007,
+1009, 1011–1013 and 1015. Read the version 0 layout from the Windows
+provider manifest. Map the submission's opaque process token to its PID
+and count only successful completion lengths. Ignore nested TCP send
+completion 3073 to avoid counting the same transfer twice. Check process
+creation times and discard incomplete intervals on event loss. Group
+by image, sort by total rate and show separate download and upload rates.
+
+This measures socket bytes including local transfers. Adapter counters
+measure a different layer. There is no packet capture or trace file.
+Pause, minimize and close release the consumer when no Network view remains.
+
+**Connected apps fallback**
+
+If the trace is unavailable, join the IPv4 and IPv6
 [TCP owner tables](https://learn.microsoft.com/en-us/windows/win32/api/iphlpapi/nf-iphlpapi-getextendedtcptable)
 to the process sample by PID. Count established connections, excluding
 loopback and local peers. Group by executable before ranking. Query existing

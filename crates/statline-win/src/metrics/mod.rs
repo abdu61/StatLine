@@ -18,6 +18,7 @@ pub mod pdh;
 pub mod process;
 pub mod process_names;
 pub mod smbios;
+pub mod socket_rates;
 pub mod thermal;
 
 pub use cpu::{

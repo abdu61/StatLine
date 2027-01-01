@@ -126,6 +126,7 @@ pub struct Model {
     /// Busiest processes in the selected metric, already sorted.
     pub processes: Vec<ProcessRow>,
     pub network_apps: Vec<NetworkRow>,
+    pub network_source: statline_core::model::NetworkSource,
     /// Download and upload share one vertical scale for direct comparison.
     pub traffic: Option<[Row; 2]>,
     pub process_heading: String,
@@ -784,17 +785,25 @@ pub fn model_with_units(
     } else {
         Vec::new()
     };
+    use statline_core::model::NetworkSource;
     let process_status = match (&snapshot.processes, focus) {
-        (_, Some(Focus::Network)) if snapshot.network_apps.is_some() => {
-            "No established TCP connections"
+        (_, Some(Focus::Network)) if snapshot.network_source == NetworkSource::Measuring => {
+            "Measuring app speeds…"
         }
-        (Some(_), Some(Focus::Network)) => "TCP connection data unavailable",
+        (_, Some(Focus::Network)) if snapshot.network_source == NetworkSource::Sockets => {
+            "No recent app traffic"
+        }
+        (_, Some(Focus::Network)) if snapshot.network_apps.is_some() => "No connected apps",
+        (Some(_), Some(Focus::Network)) => "App activity unavailable",
         (_, Some(Focus::Gpu)) if snapshot.gpu.is_none() => unavailable(focus),
         (None, _) => WAITING,
         (Some(_), Some(Focus::Gpu)) => "No GPU activity reported",
         _ => "No process data available",
     };
     let process_heading = match (focus, snapshot.processes.as_ref()) {
+        (Some(Focus::Network), _) if snapshot.network_source != NetworkSource::Connections => {
+            String::from("App speeds")
+        }
         (Some(Focus::Network), _) => String::from("Connected apps"),
         (None | Some(Focus::Cpu), Some(sample)) if !sample.top.is_empty() => {
             match sample.cpu_interval {
@@ -871,6 +880,7 @@ pub fn model_with_units(
         cores,
         processes,
         network_apps,
+        network_source: snapshot.network_source,
         traffic,
         process_status,
         process_heading,
@@ -894,12 +904,19 @@ fn format_link_speed(bits_per_second: u64) -> String {
 const WIDTH: f32 = 360.0;
 const PAD: f32 = 12.0;
 const TOP: f32 = 46.0;
+const DASHBOARD_BUTTON: crate::panel::Rect = (WIDTH - PAD - 94.0, 8.0, 94.0, 30.0);
 const SUMMARY_ROW: f32 = 42.0;
 const DETAIL: f32 = 22.0;
 const MAX_HEIGHT: f32 = 520.0;
 const STATUS: f32 = 36.0;
 
 impl Model {
+    pub(crate) fn table_pending(&self) -> bool {
+        self.table_len() == 0
+            && (self.process_status == WAITING
+                || (self.focus == Some(Focus::Network)
+                    && self.network_source == statline_core::model::NetworkSource::Measuring))
+    }
     pub(crate) fn table_len(&self) -> usize {
         if self.focus == Some(Focus::Network) {
             self.network_apps.len()
@@ -972,11 +989,19 @@ pub fn width(scale: f32) -> f32 {
     WIDTH * scale
 }
 
+/// Test physical client coordinates against the painted header shortcut.
+/// Placement can shrink a flyout below the monitor's normal DPI scale.
+pub fn dashboard_hit(x: f32, y: f32, scale: f32) -> bool {
+    let (left, top, width, height) = DASHBOARD_BUTTON;
+    (left * scale..(left + width) * scale).contains(&x)
+        && (top * scale..(top + height) * scale).contains(&y)
+}
+
 pub fn height(model: &Model, scale: f32) -> f32 {
     let table = if model.has_process_table() {
         // Reserve the table while the first process query is pending.
         let limit = model.process_limit();
-        let n = if model.table_len() == 0 && model.process_status == WAITING {
+        let n = if model.table_pending() {
             limit
         } else {
             model.table_len().clamp(1, limit)
@@ -1121,9 +1146,10 @@ pub fn render(
     );
     ui.outline(panel, radius::PANEL, 1.0, p.text_primary.scaled_alpha(0.2));
     let heading = model.focus.map(Focus::label).unwrap_or("StatLine");
+    let (left, top, width, height) = DASHBOARD_BUTTON;
     ui.label(
         heading,
-        (17.0, 10.0, 114.0),
+        (17.0, 10.0, 78.0),
         17.0,
         true,
         Align::Left,
@@ -1131,11 +1157,29 @@ pub fn render(
     );
     ui.label(
         &model.header,
-        (133.0, 15.0, WIDTH - 150.0),
+        (98.0, 15.0, left - 108.0),
         11.0,
         false,
         Align::Right,
         p.text_muted,
+    );
+    ui.fill(DASHBOARD_BUTTON, 8.0, p.accent_for(0.10));
+    ui.label(
+        "Dashboard",
+        (left + 9.0, top + 6.0, width - 33.0),
+        11.5,
+        true,
+        Align::Left,
+        p.accent,
+    );
+    // Draw the launch arrow explicitly so it scales with the text on every DPI.
+    let x = left + width - 15.0;
+    let y = top + height / 2.0;
+    ui.line(&[(x - 4.5, y + 4.5), (x + 4.0, y - 4.0)], 1.5, p.accent);
+    ui.line(
+        &[(x - 3.0, y - 4.0), (x + 4.0, y - 4.0), (x + 4.0, y + 3.0)],
+        1.5,
+        p.accent,
     );
     if model.focus.is_none() {
         summary(&mut ui, model);
@@ -1191,6 +1235,24 @@ mod tests {
                 ..MemorySample::default()
             }),
             ..Default::default()
+        }
+    }
+
+    #[test]
+    fn dashboard_shortcut_keeps_the_header_height_and_uses_the_painted_scale() {
+        let (x, y, w, h) = DASHBOARD_BUTTON;
+        for scale in [0.65, 1.0, 1.25, 1.5, 2.0] {
+            assert!(dashboard_hit(x * scale, y * scale, scale));
+            assert!(dashboard_hit(
+                (x + w - 1.0) * scale,
+                (y + h - 1.0) * scale,
+                scale
+            ));
+            assert!(!dashboard_hit((x + w) * scale, y * scale, scale));
+            assert!(!dashboard_hit(x * scale, (y + h) * scale, scale));
+            assert!(!dashboard_hit((x - 1.0) * scale, y * scale, scale));
+            assert!(!dashboard_hit(x * scale, (y - 1.0) * scale, scale));
+            assert!(!dashboard_hit(x * scale, TOP * scale, scale));
         }
     }
 
@@ -1544,7 +1606,7 @@ mod tests {
             |s: &Snapshot| model_focused(s, &history, Some(Focus::Network), UnitSystem::Binary);
         assert_eq!(build(&s).process_status, WAITING);
         s.network_apps = Some(Vec::new());
-        assert_eq!(build(&s).process_status, "No established TCP connections");
+        assert_eq!(build(&s).process_status, "No connected apps");
         s.network_apps = Some(vec![NetworkApp {
             name: "Browser".into(),
             connections: 4,
@@ -1564,6 +1626,41 @@ mod tests {
         assert_eq!(traffic[1].series, [20.0, 50.0]);
         s.transfers.saved = false;
         assert!(build(&s).detail_rows[0].value.contains("Not saved"));
+    }
+
+    #[test]
+    fn network_speed_rows_show_real_bytes_per_second_and_keep_room_while_loading() {
+        use statline_core::model::{NetworkApp, NetworkSource};
+        let mut data = snapshot();
+        data.network_apps = Some(vec![]);
+        data.network_source = NetworkSource::Measuring;
+        let build = |s: &Snapshot| {
+            model_focused(
+                s,
+                &History::default(),
+                Some(Focus::Network),
+                UnitSystem::Binary,
+            )
+        };
+        assert!(build(&data).table_pending());
+        data.network_source = NetworkSource::Sockets;
+        assert_eq!(build(&data).process_status, "No recent app traffic");
+        data.network_apps = Some(vec![NetworkApp {
+            name: "Browser".into(),
+            connections: 0,
+            rates: Some((2048.0, 0.0)),
+        }]);
+        let view = build(&data);
+        assert!(!view.table_pending());
+        assert_eq!(view.process_heading, "App speeds");
+        let rates = view.network_apps[0].rates.as_ref().unwrap();
+        assert_eq!(
+            *rates,
+            (
+                format_rate_short(2048.0, UnitSystem::Binary),
+                format_rate_short(0.0, UnitSystem::Binary)
+            )
+        );
     }
 
     #[test]

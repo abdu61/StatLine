@@ -60,6 +60,8 @@ The metrics crate reuses the workspace's serde and serde_json to checkpoint
 totals. The existing windows crate enables WinSock for IPv4/IPv6 structure
 definitions used by IP Helper. StatLine opens no socket. All three crates
 are MIT or Apache-2.0. No new Cargo package or redistributed DLL is required.
-The full local x64 release with Rust 1.101.0 is 976,384 bytes, compared
+The same windows dependency enables System Diagnostics ETW and System Time
+for real-time Winsock byte counts on supported accounts.
+The full local x64 release with Rust 1.101.0 is 991,744 bytes, compared
 with 904,192 for the installed 0.3.0. The difference includes all UI and
 sampling changes. The license, bans, advisory and source checks passed.

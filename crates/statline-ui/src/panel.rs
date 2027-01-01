@@ -204,8 +204,7 @@ impl Panel<'_> {
         let size = if compact { 12.0 } else { 13.0 };
         let line = if compact { 23.0 } else { 26.0 };
         let header = if compact { 31.0 } else { 36.0 };
-        let pending =
-            compact && model.table_len() == 0 && model.process_status == crate::flyout::WAITING;
+        let pending = compact && model.table_pending();
         let rows = if pending {
             limit
         } else {
@@ -232,52 +231,53 @@ impl Panel<'_> {
             );
         }
         if model.focus == Some(Focus::Network) {
-            // Most hosts expose the owner table but no TCP byte counters.
-            // Omit both rate columns unless a visible row has real readings.
-            let rates = model
-                .network_apps
-                .iter()
-                .take(limit)
-                .any(|app| app.rates.is_some());
-            let cell = if compact { 73.0 } else { 110.0 };
-            let count = if rates {
-                if compact { 36.0 } else { 114.0 }
-            } else {
-                122.0
+            let sockets = model.network_source != statline_core::model::NetworkSource::Connections;
+            let rates = sockets
+                || model
+                    .network_apps
+                    .iter()
+                    .take(limit)
+                    .any(|app| app.rates.is_some());
+            let cell = if compact { 79.0 } else { 120.0 };
+            let right = if rates { 2.0 * cell } else { 110.0 };
+            let start = x + width - right;
+            let name_width = start - x - 6.0;
+            let heading = match (sockets, rates, compact) {
+                (true, _, true) => "Apps · incl. local traffic",
+                (true, _, false) => "App speeds · includes local traffic",
+                (false, false, false) if !model.network_apps.is_empty() => {
+                    "Connected apps · speeds unavailable"
+                }
+                _ => &model.process_heading,
             };
-            let count_x = x + width - count - if rates { cell * 2.0 } else { 0.0 };
-            let name_width = count_x - x - 6.0;
             self.label(
-                &model.process_heading,
+                heading,
                 (x, top, name_width),
                 size,
                 true,
                 Align::Left,
                 p.text_primary,
             );
-            self.label(
-                if compact && rates {
-                    "TCP"
-                } else {
-                    "TCP connections"
-                },
-                (count_x, top, count),
-                size - 0.5,
-                true,
-                Align::Right,
-                p.accent,
-            );
             if rates {
-                for (i, label) in ["↓ Down", "↑ Up"].iter().enumerate() {
+                for (i, label) in ["↓ Download", "↑ Upload"].iter().enumerate() {
                     self.label(
                         label,
-                        (count_x + count + cell * i as f32, top, cell),
+                        (start + cell * i as f32, top, cell),
                         size - 0.5,
                         true,
                         Align::Right,
-                        p.text_muted,
+                        p.accent,
                     );
                 }
+            } else {
+                self.label(
+                    "Connections",
+                    (start, top, right),
+                    size - 0.5,
+                    true,
+                    Align::Right,
+                    p.accent,
+                );
             }
             for (index, app) in model.network_apps.iter().take(limit).enumerate() {
                 let top = y + header + index as f32 * line + 2.0;
@@ -289,14 +289,6 @@ impl Panel<'_> {
                     Align::Left,
                     p.text_primary,
                 );
-                self.label(
-                    &app.connections,
-                    (count_x, top, count),
-                    size,
-                    true,
-                    Align::Right,
-                    p.accent,
-                );
                 if rates {
                     let values = app
                         .rates
@@ -306,7 +298,7 @@ impl Panel<'_> {
                     for (i, value) in values.iter().enumerate() {
                         self.label(
                             value,
-                            (count_x + count + cell * i as f32, top, cell),
+                            (start + cell * i as f32, top, cell),
                             size,
                             false,
                             Align::Right,
@@ -317,6 +309,15 @@ impl Panel<'_> {
                             },
                         );
                     }
+                } else {
+                    self.label(
+                        &app.connections,
+                        (start, top, right),
+                        size,
+                        true,
+                        Align::Right,
+                        p.text_primary,
+                    );
                 }
             }
             return;

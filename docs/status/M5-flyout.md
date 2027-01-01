@@ -6,8 +6,10 @@
 
 Verified the Network and Disk flyouts at 125% with real taskbar clicks.
 Both show persistent totals and a start date. Network preserves session
-traffic and shows connected app names and TCP counts. Synthetic snapshots
-cover partial rate support and the count-only fallback.
+traffic and ranks apps by download plus upload. Synthetic snapshots cover
+both speeds and the connection fallback. All ten flyout snapshots retain
+their dimensions with the new Dashboard shortcut. Verified live mouse
+navigation from Network and Enter from Disk at 125%.
 
 ## 2026-12-26 · Hardware identification
 
